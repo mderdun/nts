@@ -34,11 +34,11 @@ enum Snapshot {
             ("menubar-2-stopped", "2", false), ("menubar-2-playing", "2", true),
         ]
         for (name, channel, playing) in icons {
-            // Drawn at its real 18pt size into an 8x bitmap, so the geometry
-            // matches the menu bar exactly.
+            // Drawn at its real 18pt size at 2x, the menu bar's scale on a
+            // Retina screen, so a blurred edge shows up here too.
             let icon = MenuBarIcon.image(position: 0, of: 16, channel: channel, playing: playing)
             guard let bitmap = NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: 144, pixelsHigh: 144, bitsPerSample: 8, samplesPerPixel: 4,
+                bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36, bitsPerSample: 8, samplesPerPixel: 4,
                 hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
             ) else { continue }
             bitmap.size = icon.size

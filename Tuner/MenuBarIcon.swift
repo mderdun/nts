@@ -38,12 +38,19 @@ enum MenuBarIcon {
 
     private static func drawChannel(_ channel: String, in ring: CGRect, playing: Bool) {
         guard let context = NSGraphicsContext.current?.cgContext,
-              let digit = outline(of: channel, size: 9) else { return }
-        // Drawn as a shape, so it doesn't snap to the pixel grid the way text
-        // does. Centred on its ink across, since the 1's thin flag would
-        // otherwise leave its stem right of centre, and on its outline down.
+              let digit = outline(of: channel, size: 10) else { return }
+        // Drawn as a shape and placed by hand, so its straight edges land on
+        // whole pixels. Left where it fell, the 1's stem smeared across three
+        // pixels at 2x and its top and bottom went grey. The 1 is centred on
+        // its stem, which is what the eye reads as the number, and the 2 on
+        // its ink. Each is snapped by the left end of its foot, the 1's stem
+        // or the 2's bar, and by its baseline.
         let box = digit.boundingBoxOfPath
-        let offset = CGPoint(x: ring.midX - inkCentreX(of: digit), y: ring.midY - box.midY)
+        let foot = span(of: digit, at: box.minY + 0.3)
+        let centre = channel == "1" ? (foot.lowerBound + foot.upperBound) / 2 : inkCentreX(of: digit)
+        let ideal = context.convertToDeviceSpace(CGPoint(x: foot.lowerBound + ring.midX - centre, y: ring.midY - box.height / 2))
+        let snapped = context.convertToUserSpace(CGPoint(x: ideal.x.rounded(), y: ideal.y.rounded()))
+        let offset = CGPoint(x: snapped.x - foot.lowerBound, y: snapped.y - box.minY)
 
         context.setFillColor(NSColor.black.cgColor)
         context.setStrokeColor(NSColor.black.cgColor)
@@ -60,8 +67,17 @@ enum MenuBarIcon {
         context.fillPath()
     }
 
+    /// Where the glyph has ink along a line across it.
+    private static func span(of path: CGPath, at y: CGFloat) -> ClosedRange<CGFloat> {
+        let box = path.boundingBoxOfPath
+        let inside = stride(from: box.minX, through: box.maxX, by: 0.01).filter { path.contains(CGPoint(x: $0, y: y)) }
+        guard let left = inside.first, let right = inside.last else { return box.minX...box.maxX }
+        return left...right
+    }
+
+    /// Medium, like the badges in the panel.
     private static func outline(of character: String, size: CGFloat) -> CGPath? {
-        let font = NSFont.systemFont(ofSize: size, weight: .semibold) as CTFont
+        let font = NSFont.systemFont(ofSize: size, weight: .medium) as CTFont
         var characters = Array(character.utf16)
         var glyphs = [CGGlyph](repeating: 0, count: characters.count)
         guard CTFontGetGlyphsForCharacters(font, &characters, &glyphs, characters.count) else { return nil }
