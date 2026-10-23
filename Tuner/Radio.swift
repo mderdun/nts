@@ -22,7 +22,7 @@ final class Radio {
 
     var volume: Double {
         didSet {
-            player.volume = Float(volume)
+            player.volume = Float(volume) * duck
             defaults.set(volume, forKey: Keys.volume)
         }
     }
@@ -47,6 +47,12 @@ final class Radio {
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var artwork: (url: URL, image: MPMediaItemArtwork)?
     @ObservationIgnored private var reconnects = 0
+    @ObservationIgnored private let otherAudio = OtherAudio()
+    /// How far the volume is pulled down for another app, 1 when it isn't.
+    @ObservationIgnored private var duck: Float = 1
+    @ObservationIgnored private var duckTarget: Float = 1
+    @ObservationIgnored private var duckTask: Task<Void, Never>?
+    @ObservationIgnored private var giveWayTask: Task<Void, Never>?
 
     private enum Keys {
         static let station = "station"
@@ -67,6 +73,8 @@ final class Radio {
         player.volume = Float(volume)
         player.automaticallyWaitsToMinimizeStalling = true
         configureRemoteCommands()
+        otherAudio.outputChanged = { [weak self] since in self?.otherAppPlaying(since: since) }
+        otherAudio.playerStarted = { [weak self] in self?.stop() }
     }
 
     // MARK: Tuning
@@ -117,6 +125,10 @@ final class Radio {
         retuneTask?.cancel()
         reconnects = 0
         start()
+        // Pressing play over something else means you want both, so only
+        // apps that start after this count.
+        resetDuck()
+        otherAudio.start()
     }
 
     func play(_ index: Int) {
@@ -127,6 +139,7 @@ final class Radio {
     func stop() {
         retuneTask?.cancel()
         teardown()
+        stopWatchingOtherApps()
         state = .stopped
         publishNowPlaying()
     }
@@ -205,8 +218,60 @@ final class Radio {
 
     private func fail() {
         teardown()
+        stopWatchingOtherApps()
         state = .failed
         publishNowPlaying()
+    }
+
+    // MARK: Other apps
+
+    /// Long enough to outlast Chromium (so Slack, Discord and Chrome), which
+    /// keeps its output running for about 10 seconds after even a short ding.
+    private static let giveWayAfter: TimeInterval = 12
+
+    /// Another app has had its output on since `since`, or none has. Tuner
+    /// ducks straight away, the way iOS does under a notification, and stops
+    /// if the other app is still going after `giveWayAfter`.
+    private func otherAppPlaying(since: Date?) {
+        giveWayTask?.cancel()
+        guard isOn, let since else { return fade(to: 1) }
+        fade(to: 0.2)
+        let wait = max(0, Self.giveWayAfter + since.timeIntervalSinceNow)
+        giveWayTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            self?.stop()
+        }
+    }
+
+    /// Down in 0.25s so the other app is heard at once, back up over 0.8s.
+    private func fade(to level: Float) {
+        guard level != duckTarget else { return }
+        duckTarget = level
+        duckTask?.cancel()
+        let from = duck
+        let frames = level < from ? 15 : 48
+        duckTask = Task { [weak self] in
+            for frame in 1...frames {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard let self, !Task.isCancelled else { return }
+                self.duck = from + (level - from) * Float(frame) / Float(frames)
+                self.player.volume = Float(self.volume) * self.duck
+            }
+        }
+    }
+
+    private func resetDuck() {
+        duckTask?.cancel()
+        duck = 1
+        duckTarget = 1
+        player.volume = Float(volume)
+    }
+
+    private func stopWatchingOtherApps() {
+        giveWayTask?.cancel()
+        otherAudio.stop()
+        resetDuck()
     }
 
     // MARK: Schedule

@@ -15,6 +15,7 @@ If you work at NTS and want to use any of this, please do. The code is MIT licen
 - Space, or clicking the middle of the dial, plays or stops.
 - Clicking NTS 1 or NTS 2 in the list plays it, and clicking again stops it.
 - Media keys work, and whatever's playing shows up in Now Playing, with the show's artwork on NTS 1 and 2.
+- When another app starts making sound, Tuner turns itself down straight away and stops if the other app is still going 12 seconds later, so a notification sound only dips it. Spotify and Music stop it straight away. Anything that was already playing when you pressed play is left alone.
 - ⌘Q, or right-click anywhere in the panel, quits.
 
 ## Build
@@ -49,11 +50,20 @@ I recorded both at the same time for 110 seconds and lined the recordings up. Th
 
 AVPlayer took about 3.4 seconds to make a sound on the Icecast streams with its default buffering. Setting `preferredForwardBufferDuration` to 1 second for the start got that to about 0.7 seconds, and `Radio.swift` sets it back to the default once the audio is playing so a bad connection is less likely to cut out.
 
+### Other apps
+
+macOS doesn't tell a Mac app when another app starts playing, the way iOS does with audio interruptions. Since macOS 14.2, Core Audio lists every process using audio and whether its output is running, which a sandboxed app can read without asking for permission. It doesn't say how loud anything is, though, and output keeps running after the sound stops. A 0.1 second system sound kept it running for 2.8 seconds, AVPlayer for 7 seconds after pausing, and Chromium, which Slack, Discord and Chrome are built on, for about 10 seconds after a 0.3 second ding.
+
+So `OtherAudio.swift` only reports when another app's output came on, and `Radio.swift` turns the volume down to a fifth straight away and stops after 12 seconds, which is just longer than Chromium's 10. Core Audio also never sends a change notification for the "output running" property itself, so each process gets one listener for any change, and the watcher rereads the list when one fires.
+
+Spotify and Music post a distributed notification with their player state whenever it changes, so for those two Tuner stops as soon as they start playing.
+
 ## Files
 
 - `Station.swift` has the station list and stream URLs, in dial order.
 - `NTS.swift` decodes the live schedule.
-- `Radio.swift` handles playback, reconnecting, media keys, Now Playing and the schedule refresh.
+- `Radio.swift` handles playback, reconnecting, media keys, Now Playing, the schedule refresh and giving way to other apps.
+- `OtherAudio.swift` notices other apps starting to make sound.
 - `Dial.swift` is the mixtape dial. `Panel.swift` is everything around it.
 - `MenuBarIcon.swift` draws the dial again at menu bar size, or the channel number while NTS 1 or 2 is on.
 - `Theme.swift` has the colours, sizes and animation curves.
