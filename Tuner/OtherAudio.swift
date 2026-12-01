@@ -28,8 +28,9 @@ final class OtherAudio {
     private var playerObservers: [NSObjectProtocol] = []
 
     /// VoiceOver talks over everything, and the radio dipping each time would
-    /// make Tuner unusable with it.
-    private static let ignoredBundles: Set<String> = ["com.apple.VoiceOver"]
+    /// make Tuner unusable with it. Alert sounds are short and often come in
+    /// bursts, so dipping for each one makes the radio pump.
+    private static let ignoredBundles: Set<String> = ["com.apple.VoiceOver", "systemsoundserverd"]
 
     init() {
         playerObservers = Self.observePlayers(for: self)
