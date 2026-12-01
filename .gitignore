@@ -3,3 +3,10 @@ Tuner.xcodeproj/
 *.xcuserstate
 xcuserdata/
 .DS_Store
+
+# NTS's logo, for the menu bar on my own Mac only. Not ours to publish.
+Tuner/Assets.xcassets/nts-logo.imageset/
+Tuner/Assets.xcassets/nts-letters.imageset/
+
+# Local design audits.
+motion-audits/

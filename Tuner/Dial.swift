@@ -4,8 +4,8 @@ import SwiftUI
 /// The mixtape dial. A white disc with each Infinite Mixtape as a dot in a
 /// ring, like the dot index on a Braun clock, and a black bead that rides the ring to whichever one is dialled.
 /// Point at the dial and the dots turn into NTS's mixtape icons, with the
-/// bead carrying the dialled one. While a live channel is on, the bead goes
-/// hollow: the dial is still set there, it just isn't what's playing. Drag
+/// bead carrying the dialled one. While a live channel is on there's no
+/// bead, since no mixtape is playing. Drag
 /// or click the ring to tune, click the middle to play or stop.
 struct Dial: View {
     let radio: Radio
@@ -113,7 +113,7 @@ struct Dial: View {
     private func mark(_ position: Int) -> some View {
         let station = radio.stations[radio.mixtapes[position]]
         let isDialed = position == radio.dialPosition
-        let isHovered = highlighted == radio.mixtapes[position] && !isDialed
+        let isHovered = highlighted == radio.mixtapes[position] && !(isDialed && !dialIsIdle)
         let angle = Double(position) * step * .pi / 180
         // The icons ripple out from the bead as they appear, 8ms a step, and
         // all leave together.
@@ -132,19 +132,20 @@ struct Dial: View {
                 .scaleEffect(revealed ? (isHovered && !reduceMotion ? 1.12 : 1) : hiddenScale)
                 .opacity(revealed ? 1 : 0)
         }
-        // The bead covers whichever mixtape is dialled.
-        .opacity(isDialed ? 0 : 1)
+        // The bead covers whichever mixtape is dialled. With NTS 1 or 2 on
+        // there's no bead, so every mark shows.
+        .opacity(isDialed && !dialIsIdle ? 0 : 1)
+        .animation(.easeOut(duration: 0.2), value: dialIsIdle)
         .position(x: radius + ringRadius * sin(angle), y: radius - ringRadius * cos(angle))
         .animation(revealAnimation.delay(delay), value: revealed)
         .animation(.easeOut(duration: 0.15), value: isHovered)
         .animation(radio.lastTuneWasStep ? nil : .easeOut(duration: 0.15), value: radio.dialPosition)
     }
 
-    /// The solid bead grows from a dot into a disc carrying the dialled
-    /// mixtape's icon. While a live channel is on the bead is hollow, and a
-    /// thin ring stretching to four times its size reads as a ripple running
-    /// outwards, so the small ring and the ringed icon swap in place instead.
-    /// The icon is counter-rotated so it stays upright while the bead travels.
+    /// The bead grows from a dot into a disc carrying the dialled mixtape's
+    /// icon. While NTS 1 or 2 is on there's no bead: no mixtape is playing,
+    /// so the dial shows nothing as picked. The icon is counter-rotated so it
+    /// stays upright while the bead travels.
     private var bead: some View {
         let icon = StationIcon(station: radio.stations[radio.dialed])
             .frame(width: 15, height: 15)
@@ -153,42 +154,28 @@ struct Dial: View {
             .rotationEffect(.degrees(-beadAngle))
 
         return ZStack {
-            if dialIsIdle {
-                Circle()
-                    .fill(Theme.paper)
-                    .overlay(Circle().strokeBorder(Theme.ink, lineWidth: 1.5))
-                    .frame(width: 7, height: 7)
-                    .scaleEffect(revealed && !reduceMotion ? 0.4 : 1)
-                    .opacity(revealed ? 0 : 1)
-                Circle()
-                    .fill(Theme.paper)
-                    .overlay(Circle().strokeBorder(Theme.ink, lineWidth: 1.5))
-                    .frame(width: 30, height: 30)
-                    .overlay { icon.foregroundStyle(Theme.ink) }
-                    .scaleEffect(revealed || reduceMotion ? 1 : 0.7)
-                .opacity(revealed ? 1 : 0)
-            } else {
-                // Drawn at full size and scaled, so it can only grow evenly
-                // from its centre. Animating the frame let the icon inside
-                // set the circle's size instead.
-                Circle()
-                    .fill(Theme.ink)
-                    .frame(width: 30, height: 30)
-                    .overlay {
-                        icon
-                            .foregroundStyle(Theme.paper)
-                            .opacity(revealed ? 1 : 0)
+            // Drawn at full size and scaled, so it can only grow evenly
+            // from its centre. Animating the frame let the icon inside
+            // set the circle's size instead.
+            Circle()
+                .fill(Theme.ink)
+                .frame(width: 30, height: 30)
+                .overlay {
+                    icon
+                        .foregroundStyle(Theme.paper)
+                        .opacity(revealed ? 1 : 0)
+                }
+                .scaleEffect(revealed || reduceMotion ? 1 : 7 / 30)
+                // Reduce Motion swaps the dot and the disc instead of growing one.
+                .opacity(reduceMotion && !revealed ? 0 : 1)
+                .overlay {
+                    if reduceMotion {
+                        Circle().fill(Theme.ink).frame(width: 7, height: 7).opacity(revealed ? 0 : 1)
                     }
-                    .scaleEffect(revealed || reduceMotion ? 1 : 7 / 30)
-                    // Reduce Motion swaps the dot and the disc instead of growing one.
-                    .opacity(reduceMotion && !revealed ? 0 : 1)
-                    .overlay {
-                        if reduceMotion {
-                            Circle().fill(Theme.ink).frame(width: 7, height: 7).opacity(revealed ? 0 : 1)
-                        }
-                    }
-            }
+                }
         }
+        .opacity(dialIsIdle ? 0 : 1)
+        .scaleEffect(dialIsIdle && !reduceMotion ? 0.5 : 1)
         .animation(revealAnimation, value: revealed)
         .animation(.easeOut(duration: 0.2), value: dialIsIdle)
         .offset(y: -ringRadius)

@@ -1,14 +1,18 @@
 import AppKit
 import CoreText
 
-/// The dial again at 14pt: a ring with the bead where you're tuned, or with
-/// the channel number in it while NTS 1 or 2 is on, like the badges in the
-/// panel. Filled solid while it's playing, so you can tell from across the
+/// The NTS logo, whatever's tuned. Builds without the logo's assets draw the
+/// dial again at 14pt instead: a ring with the bead where you're tuned, or
+/// the channel number while NTS 1 or 2 is on. Filled solid while it's playing, so you can tell from across the
 /// menu bar.
 enum MenuBarIcon {
     static func image(position: Int, of count: Int, channel: String?, playing: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
             let ring = rect.insetBy(dx: 2, dy: 2)
+            if let logo = NSImage(named: "nts-logo"), let letters = NSImage(named: "nts-letters") {
+                drawLogo(logo, letters: letters, in: ring, playing: playing)
+                return true
+            }
             if let channel {
                 drawChannel(channel, in: ring, playing: playing)
                 return true
@@ -65,6 +69,22 @@ enum MenuBarIcon {
         context.translateBy(x: offset.x, y: offset.y)
         context.addPath(digit)
         context.fillPath()
+    }
+
+    /// NTS's own logo, where its assets are in the build. They're kept out
+    /// of the repository, so a public build draws the dial instead.
+    /// Like the ring, it's an outline with the letters inked in while
+    /// stopped, and the solid logo with the letters cut out while playing.
+    private static func drawLogo(_ logo: NSImage, letters: NSImage, in square: CGRect, playing: Bool) {
+        if playing {
+            logo.draw(in: square)
+            return
+        }
+        NSColor.black.set()
+        let outline = NSBezierPath(rect: square.insetBy(dx: 0.6, dy: 0.6))
+        outline.lineWidth = 1.2
+        outline.stroke()
+        letters.draw(in: square)
     }
 
     /// Where the glyph has ink along a line across it.

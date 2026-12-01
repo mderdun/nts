@@ -16,7 +16,7 @@ targets:
         # Menu bar only: no Dock icon, no app menu.
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.music
-        CFBundleDisplayName: Tuner
+        CFBundleDisplayName: NTS Status Bar Player
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
     entitlements:
@@ -31,6 +31,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.joeparkerrees.tuner
+        PRODUCT_NAME: "NTS Status Bar Player"
+        PRODUCT_MODULE_NAME: Tuner
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: 1
         SWIFT_VERSION: "6.0"

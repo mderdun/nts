@@ -1,21 +1,90 @@
 import AppKit
+import AVKit
 import SwiftUI
 
 /// Everything that drops out of the menu bar.
 struct Panel: View {
     @Bindable var radio: Radio
     /// Snapshots only: shows the dial's icons without a pointer over it.
-    var showsIcons = false
+    var showsIcons: Bool
     /// Snapshots turn this off so rendering never uses up the one-time sweep.
-    var playsIntro = true
+    var playsIntro: Bool
     @FocusState private var focused: Bool
     @State private var scroll = ScrollTuner()
     /// A live channel row under the pointer, previewed in the middle of the dial.
     @State private var previewing: Int?
+    /// The dial's place shows the schedule instead.
+    @State private var showsSchedule: Bool
+    /// Which live channel the schedule lists, "1" or "2".
+    @State private var scheduleChannel = "1"
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(radio: Radio, showsIcons: Bool = false, playsIntro: Bool = true, showsSchedule: Bool = false) {
+        self.radio = radio
+        self.showsIcons = showsIcons
+        self.playsIntro = playsIntro
+        _showsSchedule = State(initialValue: showsSchedule)
+        _scheduleChannel = State(initialValue: radio.station.channel ?? "1")
+    }
+
+    private var faceSize: CGFloat { Theme.panelWidth - Theme.gutter * 2 }
+    /// The corner keys out beside the disc, 20pt down from the panel's top,
+    /// with their glyphs' ink on the content edges like everything below.
+    /// Share's ink starts 6.5pt into its target and the list's ends 6pt
+    /// short of its target's edge.
+    private static let shareKey = EdgeInsets(top: -4, leading: -6.5, bottom: 0, trailing: 0)
+    private static let listKey = EdgeInsets(top: -4, leading: 0, bottom: 0, trailing: -6)
+    /// The schedule's 1, 2 and cross sit in a row above the card, outside it,
+    /// on the corner keys' line so the list turns into the cross without
+    /// dropping. The red disc and the cross's ink land on the card's edges.
+    private static let headerKey = EdgeInsets(top: -4, leading: 0, bottom: 0, trailing: -7.5)
+    private static let headerSwitch = EdgeInsets(top: -4, leading: -3, bottom: 0, trailing: 0)
+    /// The header row's bottom, 20pt down, plus an 8pt gap to the card.
+    private static let cardTop: CGFloat = 28
+    /// Opening and closing the schedule: the disc squaring off, the key's
+    /// step into the card and the list turning into a cross all move as one,
+    /// on one bounce-free spring that can reverse mid-way. Closing is a fifth
+    /// quicker, since you've already decided.
+    private static let opening = Animation.spring(duration: 0.3, bounce: 0)
+    private static let closing = Animation.spring(duration: 0.24, bounce: 0)
 
     var body: some View {
         VStack(spacing: Theme.gutter) {
-            Dial(radio: radio, showsIcons: showsIcons, previewing: previewing, playsIntro: playsIntro)
+            // The schedule sits under the dial, so the dial's white disc
+            // fading out over it reads as the disc squaring off into a card.
+            ZStack(alignment: .topTrailing) {
+                if showsSchedule {
+                    ScheduleCard(radio: radio, channel: $scheduleChannel)
+                        .transition(.modifier(
+                            active: Squaring(radius: faceSize / 2, reveal: 0, top: 0),
+                            identity: Squaring(radius: Theme.cardRadius, reveal: 1, top: Self.cardTop)
+                        ))
+                    ChannelSwitch(radio: radio, channel: $scheduleChannel)
+                        .padding(Self.headerSwitch)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .transition(.opacity)
+                        // Drawn after the list, but read before it: 1, 2, Close, then the shows.
+                        .accessibilitySortPriority(2)
+                }
+                Dial(radio: radio, showsIcons: showsIcons, previewing: previewing, playsIntro: playsIntro)
+                    .opacity(showsSchedule ? 0 : 1)
+                    .allowsHitTesting(!showsSchedule)
+                    .accessibilityHidden(showsSchedule)
+                // Out in the corners over the dial. Over the schedule the list
+                // key turns into a cross on the header row above the card,
+                // level with 1 and 2. Share has nothing to do there.
+                ShareKey(radio: radio)
+                    .padding(Self.shareKey)
+                    .opacity(showsSchedule ? 0 : 1)
+                    .disabled(showsSchedule)
+                    .allowsHitTesting(!showsSchedule)
+                    .accessibilityHidden(showsSchedule)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                ScheduleKey(open: showsSchedule) { toggleSchedule() }
+                    .padding(showsSchedule ? Self.headerKey : Self.listKey)
+                    .accessibilitySortPriority(showsSchedule ? 1 : 0)
+            }
+            .frame(width: faceSize, height: faceSize)
             Transport(radio: radio)
             Channels(radio: radio, previewing: $previewing)
             Footer()
@@ -23,7 +92,6 @@ struct Panel: View {
         .padding(Theme.gutter)
         .frame(width: Theme.panelWidth)
         .background(Theme.ground)
-        .environment(\.colorScheme, .light)
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
@@ -39,20 +107,41 @@ struct Panel: View {
             radio.toggle()
             return .handled
         }
+        .onKeyPress(.escape) {
+            guard showsSchedule else { return .ignored }
+            toggleSchedule(animated: false)
+            return .handled
+        }
         .onKeyPress(characters: ["q"]) { press in
             guard press.modifiers.contains(.command) else { return .ignored }
             NSApp.terminate(nil)
             return .handled
         }
         .contextMenu {
-            Button("Quit Tuner") { NSApp.terminate(nil) }
+            Button("Quit NTS Status Bar Player") { NSApp.terminate(nil) }
         }
         .onAppear {
             focused = true
             scroll.install(radio)
+            scroll.paused = showsSchedule
             Task { await radio.refresh() }
         }
         .onDisappear { scroll.remove() }
+        // Scrolling the schedule mustn't turn the dial behind it.
+        .onChange(of: showsSchedule) { _, open in scroll.paused = open }
+    }
+
+    /// A click gets the morph. Escape and Reduce Motion swap at once, since
+    /// a keyboard action shouldn't wait on an animation.
+    private func toggleSchedule(animated: Bool = true) {
+        if !showsSchedule, let channel = radio.station.channel { scheduleChannel = channel }
+        guard animated, !reduceMotion else {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { showsSchedule.toggle() }
+            return
+        }
+        withAnimation(showsSchedule ? Self.closing : Self.opening) { showsSchedule.toggle() }
     }
 }
 
@@ -62,6 +151,8 @@ private final class ScrollTuner {
     private var monitor: Any?
     private var travel: CGFloat = 0
     private let detent: CGFloat = 18
+    /// While the schedule is up, scrolling scrolls it.
+    var paused = false
 
     func install(_ radio: Radio) {
         guard monitor == nil else { return }
@@ -78,7 +169,7 @@ private final class ScrollTuner {
 
     private func handle(_ event: NSEvent, _ radio: Radio) {
         // Momentum would spin you past where your fingers stopped.
-        guard event.momentumPhase.isEmpty else { return }
+        guard !paused, event.momentumPhase.isEmpty else { return }
         if event.phase == .began { travel = 0 }
 
         let delta = abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) ? event.scrollingDeltaY : -event.scrollingDeltaX
@@ -107,7 +198,47 @@ private struct Transport: View {
         HStack(spacing: 14) {
             PlayButton(radio: radio)
             VolumeSlider(value: $radio.volume)
+            AirPlayButton(player: radio.player)
         }
+    }
+}
+
+/// Sends the radio to an AirPlay speaker or TV. Only Tuner's player moves,
+/// so the rest of the Mac keeps playing where it was.
+private struct AirPlayButton: View {
+    let player: AVPlayer
+    @State private var hovering = false
+
+    var body: some View {
+        RoutePicker(player: player, hovering: hovering)
+            .frame(width: 20, height: 20)
+            .onHover { hovering = $0 }
+            // The glyph is 14pt wide in a 20pt target. Letting the target
+            // overhang lands the ink on the row's right edge, the way the
+            // play key sits on its left, and keeps the 14pt gap to the slider.
+            .padding(.horizontal, -3)
+            .help("Play on another speaker")
+    }
+}
+
+/// Apple's route picker, recoloured: grey like the Discord logo at rest, ink
+/// under the pointer, and red while the sound's going to another device.
+private struct RoutePicker: NSViewRepresentable {
+    let player: AVPlayer
+    let hovering: Bool
+
+    func makeNSView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.player = player
+        picker.isRoutePickerButtonBordered = false
+        picker.setRoutePickerButtonColor(NSColor(Theme.ink), for: .normalHighlighted)
+        picker.setRoutePickerButtonColor(NSColor(Theme.red), for: .active)
+        picker.setRoutePickerButtonColor(NSColor(Theme.red), for: .activeHighlighted)
+        return picker
+    }
+
+    func updateNSView(_ picker: AVRoutePickerView, context: Context) {
+        picker.setRoutePickerButtonColor(NSColor(hovering ? Theme.ink : Theme.muted), for: .normal)
     }
 }
 
@@ -136,7 +267,22 @@ private struct PlayButton: View {
             }
         }
         .buttonStyle(PlayKey(reduceMotion: reduceMotion))
+        .help(radio.isOn ? "Stop" : "Play")
         .accessibilityLabel(radio.isOn ? "Stop" : "Play")
+    }
+}
+
+/// A channel row: lit under the pointer and a step darker while it's held,
+/// so the click lands before the stream does. It goes down at once and
+/// lets go on the hover fade.
+private struct RowKey: ButtonStyle {
+    let hovering: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
+        return configuration.label
+            .background(pressed ? Theme.pressed : hovering ? Theme.hover : .clear)
+            .animation(pressed ? nil : .easeOut(duration: 0.12), value: pressed)
     }
 }
 
@@ -148,7 +294,7 @@ private struct PlayKey: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
         return configuration.label
-            .scaleEffect(pressed && !reduceMotion ? 0.94 : 1)
+            .scaleEffect(pressed && !reduceMotion ? 0.96 : 1)
             .opacity(pressed && reduceMotion ? 0.7 : 1)
             .animation(pressed ? Theme.keyDown : Theme.keyUp, value: pressed)
     }
@@ -296,7 +442,7 @@ private struct ChannelRow: View {
                 Text(station.channel ?? "")
                     .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(isRed ? Theme.paper : Theme.ink)
+                    .foregroundStyle(isRed ? Theme.onRed : Theme.ink)
                     .frame(width: 26, height: 26)
                     .background {
                         Circle().fill(isRed ? Theme.red : Theme.paper)
@@ -338,10 +484,9 @@ private struct ChannelRow: View {
                     .padding(.trailing, 12)
                     .animation(.easeOut(duration: 0.15), value: isPlaying)
             }
-            .background(hovering ? Theme.hover : .clear)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowKey(hovering: hovering))
         .onHover { inside in
             hovering = inside
             if inside { previewing = index } else if previewing == index { previewing = nil }
@@ -352,34 +497,392 @@ private struct ChannelRow: View {
     }
 }
 
+// MARK: Share
+
+/// Top left of the panel: shares what's on. A live channel's show links to
+/// its episode page, a mixtape to its own page.
+///
+/// It opens a plain menu rather than the system share tray. The tray is
+/// drawn by another process and starts up again every time it opens, which
+/// takes long enough to feel broken. A menu opens at once.
+private struct ShareKey: View {
+    let radio: Radio
+    @State private var hovering = false
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        let station = radio.station
+        let show = radio.schedule(for: station)?.now
+        let title = show?.title ?? station.name
+        let page = show?.page ?? station.page
+        Button {
+            anchor.popUp(ShareMenu.make(page, title: title))
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hovering ? Theme.ink : Theme.muted)
+                // The glyph's arrow makes it sit high; this centres its box.
+                .offset(y: -1)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+                .background(AnchorView(anchor: anchor))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help("Share what’s on")
+        .accessibilityLabel("Share \(title)")
+    }
+}
+
+/// Copy Link, then every way macOS can share a link, the same list as the
+/// tray's.
+@MainActor
+enum ShareMenu {
+    static func make(_ page: URL, title: String) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(ActionItem("Copy Link", image: NSImage(systemSymbolName: "link", accessibilityDescription: nil)) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([page as NSURL])
+        })
+        menu.addItem(.separator())
+        for service in services(for: page) {
+            let image = service.image.copy() as? NSImage
+            image?.size = NSSize(width: 16, height: 16)
+            menu.addItem(ActionItem(service.menuItemTitle, image: image) {
+                service.subject = title
+                service.perform(withItems: [page])
+            })
+        }
+        return menu
+    }
+
+    /// Deprecated in favour of the share tray, which is what's too slow here.
+    /// The first call takes about 200ms and later ones about 15ms. Making it
+    /// at launch instead would load the sharing frameworks, about 20 MB, for
+    /// everyone who never shares.
+    private static func services(for page: URL) -> [NSSharingService] {
+        NSSharingService.sharingServices(forItems: [page])
+    }
+}
+
+/// A menu item that runs a closure.
+private final class ActionItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, image: NSImage?, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+        self.image = image
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("Not built from a nib.")
+    }
+
+    @objc private func run() { handler() }
+}
+
+/// Holds the share key's AppKit view, so its menu can drop down from under it.
+@MainActor
+private final class MenuAnchor {
+    weak var view: NSView?
+
+    func popUp(_ menu: NSMenu) {
+        guard let view else { return }
+        // The view isn't flipped, so just below its bottom edge is y = -4.
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: view)
+    }
+}
+
+private struct AnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        anchor.view = view
+    }
+}
+
+// MARK: Schedule
+
+/// Top right of the panel: swaps the dial for the schedule and back.
+private struct ScheduleKey: View {
+    let open: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            // Both glyphs are always drawn, one over the other, so the swap
+            // runs the same both ways and can turn round mid-way. It rides
+            // the open or close spring.
+            ZStack {
+                glyph("list.bullet", size: 12, shown: !open)
+                glyph("xmark", size: 11, shown: open)
+            }
+            .foregroundStyle(hovering ? Theme.ink : Theme.muted)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .help(open ? "Close the schedule" : "See the schedule")
+        .accessibilityLabel(open ? "Close schedule" : "Schedule")
+    }
+
+    /// The leaving glyph shrinks deep, fades and blurs a little as the other
+    /// grows in. A timid shrink would read as a glitch rather than a swap.
+    private func glyph(_ name: String, size: CGFloat, shown: Bool) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size, weight: .medium))
+            .scaleEffect(shown ? 1 : 0.3)
+            .opacity(shown ? 1 : 0)
+            .blur(radius: shown ? 0 : 3)
+    }
+}
+
+/// How the schedule arrives: it starts as the dial's disc and squares off
+/// into a card while the list fades up, its top dropping to make room for
+/// the header row, and goes back the same way.
+private struct Squaring: ViewModifier {
+    let radius: CGFloat
+    let reveal: Double
+    let top: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(reveal)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.paper, in: RoundedRectangle(cornerRadius: radius))
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .padding(.top, top)
+    }
+}
+
+/// The schedule's 1 and 2 keys, on the header row above its card.
+private struct ChannelSwitch: View {
+    let radio: Radio
+    @Binding var channel: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(radio.stations.compactMap(\.channel), id: \.self) { item in
+                ChannelKey(channel: item, selected: item == channel) { channel = item }
+            }
+        }
+    }
+}
+
+/// One live channel's day: what's on now, then everything NTS lists after
+/// it. A hairline marks midnight.
+private struct ScheduleCard: View {
+    let radio: Radio
+    @Binding var channel: String
+
+    var body: some View {
+        let schedule = radio.stations.first { $0.channel == channel }.flatMap { radio.schedule(for: $0) }
+        let shows = schedule.map { [$0.now] + $0.upcoming } ?? []
+
+        VStack(spacing: 0) {
+            if shows.isEmpty, radio.scheduleFailed {
+                VStack(spacing: 6) {
+                    Text("Couldn’t load the schedule.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.ink)
+                    Button("Try again") { Task { await radio.refresh() } }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.muted)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if shows.isEmpty {
+                // Still on its way: the first fetch hasn't come back yet.
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("Loading the schedule")
+            } else {
+            ScrollView {
+                let timeWidth = ScheduleRow.timeWidth(for: shows)
+                // Rows reach the card's sides so their highlight does, like
+                // the channel rows. Their 5pt top and bottom make the 10pt
+                // between lines, and the list's own padding makes up the rest.
+                VStack(spacing: 0) {
+                    ForEach(Array(shows.enumerated()), id: \.offset) { index, show in
+                        if index > 0, !Calendar.current.isDate(show.start, inSameDayAs: shows[index - 1].start) {
+                            Rectangle().fill(Theme.ground).frame(height: 1)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                        }
+                        ScheduleRow(show: show, timeWidth: timeWidth)
+                    }
+                }
+                .padding(.top, 7)
+                .padding(.bottom, 11)
+            }
+            .id(channel)
+            // The old list goes at once and the new one fades in, so the two
+            // days never overlap mid-switch.
+            .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            .scrollIndicators(.never)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 4)
+                    Rectangle()
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16)
+                }
+            }
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: channel)
+    }
+}
+
+/// One show in the schedule. Clicking it opens the episode's page, which
+/// NTS has even for shows that haven't aired yet. The full title shows on
+/// hover, since long ones are cut off.
+private struct ScheduleRow: View {
+    let show: Show
+    let timeWidth: CGFloat
+    @State private var hovering = false
+
+    private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+
+    /// The widest start time in the list, so the titles share one left edge.
+    static func timeWidth(for shows: [Show]) -> CGFloat {
+        let widths = shows.map { show in
+            (time(show) as NSString).size(withAttributes: [.font: timeFont]).width
+        }
+        return (widths.max() ?? 0).rounded(.up)
+    }
+
+    private static func time(_ show: Show) -> String {
+        show.start.formatted(date: .omitted, time: .shortened)
+    }
+
+    var body: some View {
+        let row = HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(Self.time(show))
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(Theme.muted)
+                .frame(width: timeWidth, alignment: .leading)
+            Text(show.title)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+
+        if let page = show.page {
+            Button { NSWorkspace.shared.open(page) } label: { row }
+                .buttonStyle(RowKey(hovering: hovering))
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+                .help(show.title)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(Self.time(show)), \(show.title)")
+                .accessibilityAddTraits(.isLink)
+        } else {
+            row
+                .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// The schedule's channel switch. The picked channel looks like its key in
+/// the list below, red for 1 and white for 2. The other is just its numeral.
+/// The disc is 18pt in a 24pt target, so in the card's corner its 9pt radius
+/// and 3pt gap make the corner's 12pt.
+private struct ChannelKey: View {
+    let channel: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let isRed = channel == "1"
+        Button(action: action) {
+            Text(channel)
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(selected ? (isRed ? Theme.onRed : Theme.ink) : hovering ? Theme.ink : Theme.mutedOnGround)
+                .frame(width: 18, height: 18)
+                .background {
+                    if selected {
+                        Circle().fill(isRed ? Theme.red : Theme.paper)
+                        if !isRed { Circle().strokeBorder(Theme.line, lineWidth: 1) }
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: selected)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .accessibilityLabel("NTS \(channel)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 // MARK: Footer
 
 private struct Footer: View {
-    @State private var hoveringDiscord = false
-
     var body: some View {
         HStack {
-            Link("nts.live", destination: URL(string: "https://www.nts.live")!)
+            FooterLink(url: URL(string: "https://www.nts.live")!) { hovering in
+                Text("nts.live")
+                    .foregroundStyle(hovering ? Theme.ink : Theme.mutedOnGround)
+            }
+            .help("Open the NTS website")
             Spacer()
             // The invite nts.live itself links to in its footer.
-            Link(destination: URL(string: "https://discord.gg/nts-chat")!) {
+            FooterLink(url: URL(string: "https://discord.gg/nts-chat")!) { hovering in
                 Image("discord")
                     .resizable()
                     .renderingMode(.template)
                     .scaledToFit()
                     .frame(width: 14, height: 14)
-                    .foregroundStyle(hoveringDiscord ? Theme.ink : Theme.muted)
+                    .foregroundStyle(hovering ? Theme.ink : Theme.muted)
                     .frame(width: 20, height: 16)
-                    .contentShape(Rectangle())
             }
-            .onHover { hoveringDiscord = $0 }
-            .animation(.easeOut(duration: 0.12), value: hoveringDiscord)
-            .help("NTS on Discord")
+            .help("Join the chat")
             .accessibilityLabel("NTS on Discord")
         }
-        .buttonStyle(.plain)
         .font(.system(size: 11))
-        .foregroundStyle(Theme.muted)
         .padding(.horizontal, 4)
+    }
+}
+
+/// Opens a page in the browser. The target reaches 8pt past the label on
+/// every side but takes no extra room, since an 11pt word is a hard thing
+/// to hit, and it opens through NSWorkspace so the panel can't swallow it.
+private struct FooterLink<Label: View>: View {
+    let url: URL
+    @ViewBuilder let label: (_ hovering: Bool) -> Label
+    @State private var hovering = false
+
+    var body: some View {
+        Button { NSWorkspace.shared.open(url) } label: {
+            label(hovering)
+                .padding(8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(-8)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

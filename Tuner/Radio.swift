@@ -19,6 +19,8 @@ final class Radio {
     private(set) var dialed: Int
     private(set) var state: State = .stopped
     private(set) var schedules: [String: Schedule] = [:]
+    /// The last refresh failed and there's no schedule to fall back on.
+    private(set) var scheduleFailed = false
 
     var volume: Double {
         didSet {
@@ -38,7 +40,9 @@ final class Radio {
         station.channel.flatMap { schedules[$0] }
     }
 
-    @ObservationIgnored private let player = AVPlayer()
+    /// Open to the panel so its AirPlay button can send this player, and only
+    /// this player, somewhere else.
+    @ObservationIgnored let player = AVPlayer()
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var endObservers: [NSObjectProtocol] = []
@@ -52,7 +56,6 @@ final class Radio {
     @ObservationIgnored private var duck: Float = 1
     @ObservationIgnored private var duckTarget: Float = 1
     @ObservationIgnored private var duckTask: Task<Void, Never>?
-    @ObservationIgnored private var giveWayTask: Task<Void, Never>?
 
     private enum Keys {
         static let station = "station"
@@ -225,23 +228,13 @@ final class Radio {
 
     // MARK: Other apps
 
-    /// Long enough to outlast Chromium (so Slack, Discord and Chrome), which
-    /// keeps its output running for about 10 seconds after even a short ding.
-    private static let giveWayAfter: TimeInterval = 12
-
     /// Another app has had its output on since `since`, or none has. Tuner
-    /// ducks straight away, the way iOS does under a notification, and stops
-    /// if the other app is still going after `giveWayAfter`.
+    /// ducks while it's on, the way iOS does under a notification, but never
+    /// stops for it: Core Audio can't tell a video from a browser tab holding
+    /// its output open, and stopping the radio for nothing is worse than
+    /// playing quietly under something. Spotify and Music still stop it.
     private func otherAppPlaying(since: Date?) {
-        giveWayTask?.cancel()
-        guard isOn, let since else { return fade(to: 1) }
-        fade(to: 0.2)
-        let wait = max(0, Self.giveWayAfter + since.timeIntervalSinceNow)
-        giveWayTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(wait))
-            guard !Task.isCancelled else { return }
-            self?.stop()
-        }
+        fade(to: isOn && since != nil ? 0.2 : 1)
     }
 
     /// Down in 0.25s so the other app is heard at once, back up over 0.8s.
@@ -269,7 +262,6 @@ final class Radio {
     }
 
     private func stopWatchingOtherApps() {
-        giveWayTask?.cancel()
         otherAudio.stop()
         resetDuck()
     }
@@ -288,7 +280,11 @@ final class Radio {
     }
 
     func refresh() async {
-        guard let schedules = try? await NTS.live() else { return }
+        guard let schedules = try? await NTS.live() else {
+            scheduleFailed = self.schedules.isEmpty
+            return
+        }
+        scheduleFailed = false
         guard schedules != self.schedules else { return }
         self.schedules = schedules
         publishNowPlaying()
@@ -397,6 +393,7 @@ extension Radio {
         tuned = index
         if stations[index].channel == nil { dialed = index }
         self.schedules = schedules
+        scheduleFailed = schedules.isEmpty
         state = playing ? .playing : .stopped
     }
 }

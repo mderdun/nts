@@ -16,6 +16,15 @@ struct Station: Identifiable, Hashable, Sendable {
     var channel: String? {
         if case .live(let channel) = kind { channel } else { nil }
     }
+
+    /// The station's own page on nts.live. A live channel's show has a
+    /// better one in the schedule.
+    var page: URL {
+        switch kind {
+        case .live: URL(string: "https://www.nts.live")!
+        case .mixtape: URL(string: "https://www.nts.live/infinite-mixtapes/\(id)")!
+        }
+    }
 }
 
 extension Station {

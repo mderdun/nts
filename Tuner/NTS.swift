@@ -6,11 +6,16 @@ struct Show: Equatable, Sendable {
     let start: Date
     let end: Date
     let artwork: URL?
+    /// The episode's page on nts.live. Upcoming episodes have one too.
+    let page: URL?
 }
 
 struct Schedule: Equatable, Sendable {
     let now: Show
-    let next: Show?
+    /// Everything NTS lists after `now`, in order: seventeen shows, about a day.
+    let upcoming: [Show]
+
+    var next: Show? { upcoming.first }
 }
 
 /// The public endpoint nts.live itself polls for the live channels.
@@ -33,7 +38,7 @@ enum NTS {
         let response = try decoder.decode(LiveResponse.self, from: data)
 
         return Dictionary(uniqueKeysWithValues: response.results.map { channel in
-            (channel.channelName, Schedule(now: channel.now.show, next: channel.next?.show))
+            (channel.channelName, Schedule(now: channel.now.show, upcoming: channel.upcoming.map(\.show)))
         })
     }
 }
@@ -44,7 +49,37 @@ private struct LiveResponse: Decodable {
     struct Channel: Decodable {
         let channelName: String
         let now: Broadcast
-        let next: Broadcast?
+        /// `next`, then `next2` to `next17`, each its own key.
+        let upcoming: [Broadcast]
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Key.self)
+            channelName = try container.decode(String.self, forKey: Key("channelName"))
+            now = try container.decode(Broadcast.self, forKey: Key("now"))
+            upcoming = container.allKeys
+                .compactMap { key -> (Int, Broadcast)? in
+                    guard let place = Self.place(of: key.stringValue),
+                          let broadcast = try? container.decode(Broadcast.self, forKey: key) else { return nil }
+                    return (place, broadcast)
+                }
+                .sorted { $0.0 < $1.0 }
+                .map(\.1)
+        }
+
+        /// 1 for `next`, 2 for `next2` and so on.
+        private static func place(of key: String) -> Int? {
+            guard key.hasPrefix("next") else { return nil }
+            let number = key.dropFirst(4)
+            return number.isEmpty ? 1 : Int(number)
+        }
+
+        struct Key: CodingKey {
+            let stringValue: String
+            var intValue: Int? { nil }
+            init(_ stringValue: String) { self.stringValue = stringValue }
+            init?(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
     }
 
     struct Broadcast: Decodable {
@@ -52,17 +87,38 @@ private struct LiveResponse: Decodable {
         let startTimestamp: Date
         let endTimestamp: Date
         let embeds: Embeds
+        /// Every broadcast links to its episode in the API, even the ones
+        /// too far ahead to have details yet.
+        let links: [Link]?
 
         var show: Show {
-            // broadcast_title is shouted in caps; the episode name keeps the show's own casing.
-            Show(
-                title: embeds.details?.name ?? broadcastTitle.decodingHTMLEntities,
-                location: embeds.details?.locationLong,
+            // broadcast_title is often shouted in caps; the episode name keeps
+            // the show's own casing. Only the next show or two have one.
+            let details = embeds.details
+            let title = details?.name ?? broadcastTitle.decodingHTMLEntities.softeningCapitals
+            return Show(
+                title: title.trimmingCharacters(in: .whitespaces),
+                location: details?.locationLong,
                 start: startTimestamp,
                 end: endTimestamp,
-                artwork: embeds.details?.media?.backgroundMedium
+                artwork: details?.media?.backgroundMedium,
+                page: details.flatMap { details in
+                    guard let show = details.showAlias, let episode = details.episodeAlias else { return nil }
+                    return URL(string: "https://www.nts.live/shows/\(show)/episodes/\(episode)")
+                } ?? linkedPage
             )
         }
+
+        /// `…/api/v2/shows/<show>/episodes/<episode>` is the API's copy of
+        /// the page at `…/shows/<show>/episodes/<episode>`.
+        private var linkedPage: URL? {
+            guard let href = links?.compactMap(\.href).first(where: { $0.contains("/api/v2/shows/") && $0.contains("/episodes/") }) else { return nil }
+            return URL(string: href.replacingOccurrences(of: "/api/v2/", with: "/"))
+        }
+    }
+
+    struct Link: Decodable {
+        let href: String?
     }
 
     /// An object when NTS has episode details, an empty array when it doesn't.
@@ -81,6 +137,8 @@ private struct LiveResponse: Decodable {
         let name: String?
         let locationLong: String?
         let media: Media?
+        let showAlias: String?
+        let episodeAlias: String?
     }
 
     struct Media: Decodable {
@@ -94,4 +152,36 @@ private extension String {
         [("&quot;", "\""), ("&#39;", "'"), ("&#039;", "'"), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")]
             .reduce(self) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
+
+    /// "CROSSED WIRES W/ AMANDA SIEGEL (R)" becomes "Crossed Wires w/ Amanda
+    /// Siegel (R)". Only words written all in capitals change, so a guest's
+    /// own lower-case styling stays, and abbreviations keep their capitals.
+    var softeningCapitals: String {
+        split(separator: " ", omittingEmptySubsequences: false).map { word in
+            if word == "W/" { return "w/" }
+            let letters = word.filter(\.isLetter)
+            let bare = word.trimmingCharacters(in: .punctuationCharacters)
+            guard letters.count > 1, letters.allSatisfy(\.isUppercase), !Self.abbreviations.contains(bare) else {
+                return String(word)
+            }
+            var softened = ""
+            var startsPart = true
+            for character in word {
+                if character.isLetter {
+                    softened += startsPart ? character.uppercased() : character.lowercased()
+                    startsPart = false
+                } else {
+                    softened.append(character)
+                    if character == "-" { startsPart = true }
+                }
+            }
+            return softened
+        }
+        .joined(separator: " ")
+    }
+
+    private static let abbreviations: Set<String> = [
+        "DJ", "DJS", "MC", "MCS", "NTS", "B2B", "UK", "US", "USA", "LA", "NYC", "FM", "BBC", "TV",
+        "II", "III", "IV", "EP", "LP", "OST", "R&B", "IDM", "EBM", "UKG", "DNB", "BPM", "AI", "XL", "EU",
+    ]
 }

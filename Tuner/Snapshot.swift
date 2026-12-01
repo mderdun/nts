@@ -11,21 +11,30 @@ enum Snapshot {
         let schedules = (try? Data(contentsOf: NTS.liveURL)).flatMap { try? NTS.decode($0) } ?? [:]
         let poolside = Station.all.firstIndex { $0.id == "poolside" } ?? 2
 
-        let states: [(name: String, tuned: Int, playing: Bool, icons: Bool)] = [
-            ("nts1-playing", 0, true, false),
-            ("nts2-stopped", 1, false, false),
-            ("poolside-playing", poolside, true, false),
-            ("poolside-icons", poolside, true, true),
+        let states: [(name: String, tuned: Int, playing: Bool, icons: Bool, schedule: Bool)] = [
+            ("nts1-playing", 0, true, false, false),
+            ("nts1-icons", 0, true, true, false),
+            ("nts1-schedule", 0, true, false, true),
+            ("nts2-stopped", 1, false, false, false),
+            ("nts2-schedule", 1, false, false, true),
+            ("poolside-playing", poolside, true, false, false),
+            ("poolside-icons", poolside, true, true, false),
         ]
         for state in states {
-            let radio = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
-            radio.seedForSnapshot(tuned: state.tuned, playing: state.playing, schedules: schedules)
-            let renderer = ImageRenderer(content: Panel(radio: radio, showsIcons: state.icons, playsIntro: false).fixedSize())
-            renderer.scale = 2
-            guard let image = renderer.nsImage,
-                  let tiff = image.tiffRepresentation,
-                  let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
-            try? png.write(to: directory.appendingPathComponent("\(state.name).png"))
+            for dark in [false, true] {
+                let radio = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
+                radio.seedForSnapshot(tuned: state.tuned, playing: state.playing, schedules: schedules)
+                let panel = Panel(radio: radio, showsIcons: state.icons, playsIntro: false, showsSchedule: state.schedule).fixedSize()
+                guard let png = png(of: panel, dark: dark) else { continue }
+                try? png.write(to: directory.appendingPathComponent("\(state.name)\(dark ? "-dark" : "").png"))
+            }
+        }
+
+        // What the schedule shows when nts.live can't be reached.
+        let offline = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
+        offline.seedForSnapshot(tuned: 0, playing: false, schedules: [:])
+        if let png = png(of: Panel(radio: offline, playsIntro: false, showsSchedule: true).fixedSize()) {
+            try? png.write(to: directory.appendingPathComponent("schedule-offline.png"))
         }
 
         let icons: [(String, String?, Bool)] = [
@@ -50,6 +59,27 @@ enum Snapshot {
                 try? png.write(to: directory.appendingPathComponent("\(name).png"))
             }
         }
+    }
+
+    /// Renders at 2x through a hosting view in a window that's never shown.
+    /// ImageRenderer can't draw AppKit views, so the AirPlay button would
+    /// come out as a placeholder.
+    private static func png(of view: some View, dark: Bool = false) -> Data? {
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        // The real panel takes the system's appearance from its window.
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        window.setContentSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let size = host.bounds.size
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return nil }
+        bitmap.size = size
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        return bitmap.representation(using: .png, properties: [:])
     }
 }
 #endif

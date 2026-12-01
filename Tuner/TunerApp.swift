@@ -28,7 +28,7 @@ struct TunerApp: App {
             Panel(radio: radio)
         } label: {
             Image(nsImage: MenuBarIcon.image(position: radio.dialPosition, of: radio.mixtapes.count, channel: radio.station.channel, playing: radio.isOn))
-                .accessibilityLabel(radio.isOn ? "Tuner, playing \(radio.station.name)" : "Tuner")
+                .accessibilityLabel(radio.isOn ? "NTS Status Bar Player, playing \(radio.station.name)" : "NTS Status Bar Player")
         }
         .menuBarExtraStyle(.window)
     }
