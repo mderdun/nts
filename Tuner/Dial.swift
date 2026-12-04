@@ -67,7 +67,7 @@ struct Dial: View {
 
             bead
 
-            Readout(radio: radio, previewing: highlighted.map { radio.stations[$0] })
+            Readout(radio: radio, previewing: highlighted.map { radio.stations[$0] }, dialSize: size)
                 .frame(width: centerRadius * 2 - 20)
         }
         .frame(width: size, height: size)
@@ -272,6 +272,7 @@ struct StationIcon: View {
 private struct Readout: View {
     let radio: Radio
     let previewing: Station?
+    let dialSize: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -285,33 +286,58 @@ private struct Readout: View {
 
     var body: some View {
         let schedule = radio.schedule(for: station)
-        VStack(spacing: 4) {
-            HStack(spacing: 5) {
-                if isTunedStation, radio.state == .playing {
-                    Circle().fill(Theme.red).frame(width: 5, height: 5)
-                        .transition(.scale.combined(with: .opacity))
-                }
-                Text(station.channel == nil ? "Mixtape" : station.name)
+        let p = ReadoutPrototype.self
+        let label = HStack(spacing: 5) {
+            if isTunedStation, radio.state == .playing {
+                Circle().fill(Theme.red).frame(width: 5, height: 5)
+                    .transition(.scale.combined(with: .opacity))
             }
-            .font(.system(size: 11))
+            Text(station.channel == nil ? "Mixtape" : station.name)
+        }
+        .font(.system(size: p.labelSize))
+        .foregroundStyle(Theme.muted)
+
+        let title = Text(schedule?.now.title ?? station.name)
+            .font(.system(size: 15))
+            .foregroundStyle(Theme.ink)
+            .lineLimit(3)
+
+        let detail = Text(detail(schedule))
+            .font(.system(size: p.detailSize))
             .foregroundStyle(Theme.muted)
+            .lineLimit(station.channel == nil ? 4 : 2)
+            .monospacedDigit()
 
-            Text(schedule?.now.title ?? station.name)
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(3)
-
-            Text(detail(schedule))
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.muted)
-                .lineLimit(station.channel == nil ? 4 : 2)
-                .monospacedDigit()
+        Group {
+            switch p.layout {
+            case .centred:
+                VStack(spacing: 4) { label; title; detail }
+            case .pinned:
+                // The label's top sits a fixed distance above the middle;
+                // the title and detail flow down from it.
+                VStack(spacing: 4) { label; title; detail }
+                    .frame(height: dialSize, alignment: .top)
+                    .padding(.top, dialSize / 2 - p.pinAbove)
+                    .frame(height: dialSize, alignment: .top)
+            case .slots:
+                // Fixed bands, each centred in its own.
+                VStack(spacing: 4) {
+                    label.frame(height: Self.lineHeight(p.labelSize))
+                    title.frame(height: Self.lineHeight(15) * 3)
+                    detail.frame(height: Self.lineHeight(p.detailSize) * 4)
+                }
+            }
         }
         .multilineTextAlignment(.center)
         .id(station.id)
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 3)))
         .animation(swap, value: station.id)
         .animation(Theme.settle, value: radio.state)
+    }
+
+    private static func lineHeight(_ size: CGFloat) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: size)
+        return ceil(font.ascender - font.descender + font.leading)
     }
 
     private func detail(_ schedule: Schedule?) -> String {
@@ -323,4 +349,16 @@ private struct Readout: View {
         let until = "Until \(now.end.formatted(date: .omitted, time: .shortened))"
         return [now.location, until].compactMap { $0 }.joined(separator: " · ")
     }
+}
+
+/// Prototype switches for the readout's layout and type sizes, so the
+/// snapshot can render each variant. Defaults are the shipping layout.
+@MainActor
+enum ReadoutPrototype {
+    enum Layout: String, CaseIterable { case centred, pinned, slots }
+    static var layout: Layout = .centred
+    static var labelSize: CGFloat = 11
+    static var detailSize: CGFloat = 12
+    /// For the pinned layout: how far above the middle the label's top sits.
+    static var pinAbove: CGFloat = 50
 }

@@ -30,6 +30,8 @@ enum Snapshot {
             }
         }
 
+        renderReadoutSheets(to: directory, schedules: schedules)
+
         // What the schedule shows when nts.live can't be reached.
         let offline = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
         offline.seedForSnapshot(tuned: 0, playing: false, schedules: [:])
@@ -59,6 +61,57 @@ enum Snapshot {
                 try? png.write(to: directory.appendingPathComponent("\(name).png"))
             }
         }
+    }
+
+    /// One sheet per readout variant: every station on its own dial, with a
+    /// hairline through the middle so movement between stations shows.
+    private static func renderReadoutSheets(to directory: URL, schedules: [String: Schedule]) {
+        let variants: [(name: String, layout: ReadoutPrototype.Layout, label: CGFloat, detail: CGFloat)] = [
+            ("readout-0-current-12-11", .centred, 11, 12),
+            ("readout-A-pinned-12-11", .pinned, 11, 12),
+            ("readout-B-slots-12-11", .slots, 11, 12),
+            ("readout-A-pinned-13-11", .pinned, 11, 13),
+            ("readout-A-pinned-12-10", .pinned, 10, 12),
+            ("readout-B-slots-13-11", .slots, 11, 13),
+        ]
+        // A worst case for the live channels: a three-line title and a place.
+        var worst = schedules
+        if let real = schedules["1"] {
+            let long = Show(
+                title: "Platos Combinados w/\u{00A0}Joe Cotch &\u{00A0}Friends Live From the Lisbon Archive",
+                location: "Lisbon", start: real.now.start, end: real.now.end, artwork: nil, page: nil
+            )
+            worst["1"] = Schedule(now: long, upcoming: real.upcoming)
+        }
+        let order = Station.all.indices.filter { Station.all[$0].channel != nil } + Station.all.indices.filter { Station.all[$0].channel == nil }
+
+        for variant in variants {
+            ReadoutPrototype.layout = variant.layout
+            ReadoutPrototype.labelSize = variant.label
+            ReadoutPrototype.detailSize = variant.detail
+            var cells: [(Int, [String: Schedule])] = order.map { ($0, schedules) }
+            cells.append((0, worst))
+            let sheet = VStack(alignment: .leading, spacing: 12) {
+                Text(variant.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(256), spacing: 12), count: 5), spacing: 12) {
+                    ForEach(cells.indices, id: \.self) { i in
+                        let radio = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
+                        let _ = radio.seedForSnapshot(tuned: cells[i].0, playing: true, schedules: cells[i].1)
+                        Dial(radio: radio)
+                            .overlay { Rectangle().fill(Theme.red.opacity(0.35)).frame(height: 0.5) }
+                    }
+                }
+            }
+            .padding(16)
+            .background(Theme.ground)
+            .fixedSize()
+            if let png = png(of: sheet) {
+                try? png.write(to: directory.appendingPathComponent("\(variant.name).png"))
+            }
+        }
+        ReadoutPrototype.layout = .centred
+        ReadoutPrototype.labelSize = 11
+        ReadoutPrototype.detailSize = 12
     }
 
     /// Renders at 2x through a hosting view in a window that's never shown.
