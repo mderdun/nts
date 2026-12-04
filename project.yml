@@ -10,6 +10,9 @@ targets:
   Tuner:
     type: application
     platform: macOS
+    scheme:
+      testTargets:
+        - TunerTests
     info:
       path: Tuner/Info.plist
       properties:
@@ -37,5 +40,21 @@ targets:
         CURRENT_PROJECT_VERSION: 1
         SWIFT_VERSION: "6.0"
         ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+
+  TunerTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: TunerTests
+    dependencies:
+      - target: Tuner
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/NTS Status Bar Player.app/Contents/MacOS/NTS Status Bar Player"
+        BUNDLE_LOADER: "$(TEST_HOST)"
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"

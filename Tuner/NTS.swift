@@ -146,6 +146,14 @@ private struct LiveResponse: Decodable {
     }
 }
 
+extension String {
+    /// Joins short connecting words to the words they connect, so a line
+    /// never ends on one.
+    var keepingConnectorsTogether: String {
+        self
+    }
+}
+
 private extension String {
     /// broadcast_title arrives HTML-escaped ("Bibio &amp; Dorian Concept").
     var decodingHTMLEntities: String {

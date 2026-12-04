@@ -40,6 +40,25 @@ enum Theme {
         })
     }
 
+    /// A list row at rest, under the pointer, or held down.
+    enum RowState: CaseIterable {
+        case resting, hovered, pressed
+    }
+
+    /// What a row sits on in each state. At rest it's the card.
+    static func rowBackground(_ state: RowState) -> Color {
+        switch state {
+        case .resting: paper
+        case .hovered: hover
+        case .pressed: pressed
+        }
+    }
+
+    /// Grey text in a row, for each state.
+    static func rowMuted(_ state: RowState) -> Color {
+        muted
+    }
+
     static let panelWidth: CGFloat = 280
     static let gutter: CGFloat = 12
     static let cardRadius: CGFloat = 12
