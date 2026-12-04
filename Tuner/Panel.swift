@@ -124,6 +124,9 @@ struct Panel: View {
             focused = true
             scroll.install(radio)
             scroll.paused = showsSchedule
+            // A napping app's timers can run late, so catch up before the
+            // panel draws rather than after the network answers.
+            radio.catchUpClock()
             Task { await radio.refresh() }
         }
         .onDisappear { scroll.remove() }

@@ -36,9 +36,15 @@ final class Radio {
     @ObservationIgnored private(set) var lastTuneWasStep = false
     var isOn: Bool { state == .loading || state == .playing }
 
+    /// The schedule as it stands now. It moves on at each show's scheduled
+    /// end, so the panel changes on the hour even when nts.live is late.
     func schedule(for station: Station) -> Schedule? {
-        station.channel.flatMap { schedules[$0] }
+        station.channel.flatMap { schedules[$0]?.current(at: clock) }
     }
+
+    /// Moved on at each show change, so everything showing the schedule
+    /// redraws then.
+    private(set) var clock = Date()
 
     /// Open to the panel so its AirPlay button can send this player, and only
     /// this player, somewhere else.
@@ -49,6 +55,7 @@ final class Radio {
     @ObservationIgnored private var retuneTask: Task<Void, Never>?
     @ObservationIgnored private var timeoutTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var clockTask: Task<Void, Never>?
     @ObservationIgnored private var artwork: (url: URL, image: MPMediaItemArtwork)?
     @ObservationIgnored private var reconnects = 0
     @ObservationIgnored private let otherAudio = OtherAudio()
@@ -277,6 +284,27 @@ final class Radio {
                 try? await Task.sleep(for: .seconds(self.secondsUntilNextRefresh()))
             }
         }
+        // Wakes on the hour, or whenever the next show starts, and moves the
+        // schedule on from what's already loaded. The refresh fills in the
+        // details later.
+        clockTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let wait = max(1, (self.nextShowChange() ?? .now.addingTimeInterval(60)).timeIntervalSinceNow)
+                try? await Task.sleep(for: .seconds(wait))
+                self.clock = Date()
+                self.publishNowPlaying()
+            }
+        }
+    }
+
+    func catchUpClock() {
+        clock = Date()
+    }
+
+    /// When the next show starts on either channel.
+    private func nextShowChange() -> Date? {
+        schedules.values.map { $0.current(at: .now).now.end }.filter { $0 > .now }.min()
     }
 
     func refresh() async {
@@ -285,15 +313,17 @@ final class Radio {
             return
         }
         scheduleFailed = false
+        clock = Date()
         guard schedules != self.schedules else { return }
         self.schedules = schedules
         publishNowPlaying()
     }
 
-    /// Every minute, or just after the next show change if that comes sooner.
+    /// Every minute, or just after the next show change if that comes
+    /// sooner. Timed from the schedule as it stands, so a late nts.live
+    /// doesn't turn this into polling every few seconds.
     private func secondsUntilNextRefresh() -> Double {
-        let nextChange = schedules.values.map(\.now.end).min()
-        guard let nextChange else { return 60 }
+        guard let nextChange = nextShowChange() else { return 60 }
         return min(60, max(5, nextChange.timeIntervalSinceNow + 4))
     }
 

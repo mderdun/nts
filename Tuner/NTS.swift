@@ -20,7 +20,11 @@ struct Schedule: Equatable, Sendable {
     /// The schedule as it stands at `date`: shows that have ended drop off
     /// and the one on air becomes `now`, without waiting for nts.live.
     func current(at date: Date) -> Schedule {
-        self
+        let shows = [now] + upcoming
+        guard let on = shows.firstIndex(where: { $0.end > date }) else {
+            return Schedule(now: shows[shows.count - 1], upcoming: [])
+        }
+        return Schedule(now: shows[on], upcoming: Array(shows[(on + 1)...]))
     }
 }
 
