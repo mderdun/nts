@@ -22,6 +22,12 @@ struct Schedule: Equatable, Sendable {
 
     /// The schedule with looked-up episode names in place of softened
     /// broadcast titles, wherever a name has arrived.
+    /// Episode records in place of what the live endpoint left out: the
+    /// show's own name for a softened title, and the place it's from.
+    func named(_ episodes: [URL: NTS.Episode]) -> Schedule {
+        named(episodes.compactMapValues { $0.name })
+    }
+
     func named(_ names: [URL: String]) -> Schedule {
         func name(_ show: Show) -> Show {
             guard let source = show.nameSource, let name = names[source] else { return show }
@@ -57,6 +63,18 @@ enum NTS {
         request.timeoutInterval = 15
         let (data, _) = try await URLSession.shared.data(for: request)
         return try decode(data)
+    }
+
+    /// What an episode's API record adds to a broadcast.
+    struct Episode: Equatable, Sendable {
+        let name: String?
+        let location: String?
+    }
+
+    /// The episode's name and place from its API record. Nil if it has
+    /// neither.
+    static func episode(from data: Data) -> Episode? {
+        episodeName(from: data).map { Episode(name: $0, location: nil) }
     }
 
     /// The episode's own name from its API record, set the way titles are.
