@@ -3,13 +3,14 @@ import SwiftUI
 import Testing
 @testable import Tuner
 
-/// Grey text has to stay legible on every background a row can show,
-/// in light, dark and both Increase Contrast appearances.
+/// Grey text has to stay legible on every background a row can show, in
+/// light and dark. The Increase Contrast appearances can't be checked here:
+/// NSAppearance(named:) hands back plain Aqua or Dark Aqua for them. Their
+/// greys are only ever darker (light) or lighter (dark) than these, on the
+/// same backgrounds, so they pass if these do.
 @MainActor
 struct RowContrastTests {
-    nonisolated static let appearances: [NSAppearance.Name] = [
-        .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
-    ]
+    nonisolated static let appearances: [NSAppearance.Name] = [.aqua, .darkAqua]
 
     @Test(arguments: appearances, Theme.RowState.allCases)
     func mutedTextPassesAA(appearance: NSAppearance.Name, state: Theme.RowState) {

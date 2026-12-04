@@ -97,7 +97,7 @@ private struct LiveResponse: Decodable {
             let details = embeds.details
             let title = details?.name ?? broadcastTitle.decodingHTMLEntities.softeningCapitals
             return Show(
-                title: title.trimmingCharacters(in: .whitespaces),
+                title: title.trimmingCharacters(in: .whitespaces).keepingConnectorsTogether,
                 location: details?.locationLong,
                 start: startTimestamp,
                 end: endTimestamp,
@@ -150,7 +150,17 @@ extension String {
     /// Joins short connecting words to the words they connect, so a line
     /// never ends on one.
     var keepingConnectorsTogether: String {
-        self
+        let words = split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard words.count > 1 else { return self }
+        var result = words[0]
+        for i in 1..<words.count {
+            let before = words[i - 1].lowercased()
+            let word = words[i].lowercased()
+            // "w/" and "&" hold on to the next word; "b2b" to both its neighbours.
+            let glued = before == "w/" || before == "&" || before == "b2b" || word == "b2b"
+            result += (glued && !words[i].isEmpty ? "\u{00A0}" : " ") + words[i]
+        }
+        return result
     }
 }
 

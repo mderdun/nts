@@ -19,6 +19,10 @@ enum Theme {
     /// Grey text on the grey ground rather than on white, where #737373 is
     /// only 4.1:1. #6B6B6B is 4.6:1 on the ground.
     static let mutedOnGround = adaptive(light: 0x6B6B6B, dark: 0x8E8E8E, darkIncreased: 0xB0B0B0)
+    /// Grey text on a row under the pointer or held down, which sits on
+    /// hover or pressed instead of white. #6B6B6B is 4.9:1 on hover and
+    /// 4.6:1 on pressed; in dark, #9E9E9E is 5.1:1 and 4.5:1.
+    static let mutedActive = adaptive(light: 0x6B6B6B, dark: 0x9E9E9E, darkIncreased: 0xB0B0B0)
     static let hover = adaptive(light: 0xF6F6F6, dark: 0x2E2E2E)
     /// A step past hover, for a row held down.
     static let pressed = adaptive(light: 0xEDEDED, dark: 0x363636)
@@ -56,7 +60,7 @@ enum Theme {
 
     /// Grey text in a row, for each state.
     static func rowMuted(_ state: RowState) -> Color {
-        muted
+        state == .resting ? muted : mutedActive
     }
 
     static let panelWidth: CGFloat = 280
@@ -99,5 +103,26 @@ extension Color {
             blue: Double(hex & 0xFF) / 255,
             opacity: 1
         )
+    }
+}
+
+extension EnvironmentValues {
+    /// Set by a row's button style, so the grey text inside it can follow
+    /// the background it sits on.
+    @Entry var rowState: Theme.RowState = .resting
+}
+
+/// Grey text inside a row, legible on whatever the row is showing.
+private struct RowMutedText: ViewModifier {
+    @Environment(\.rowState) private var state
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(Theme.rowMuted(state))
+    }
+}
+
+extension View {
+    func rowMutedText() -> some View {
+        modifier(RowMutedText())
     }
 }

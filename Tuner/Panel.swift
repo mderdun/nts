@@ -280,8 +280,10 @@ private struct RowKey: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
+        let state: Theme.RowState = pressed ? .pressed : hovering ? .hovered : .resting
         return configuration.label
-            .background(pressed ? Theme.pressed : hovering ? Theme.hover : .clear)
+            .environment(\.rowState, state)
+            .background(state == .resting ? .clear : Theme.rowBackground(state))
             .animation(pressed ? nil : .easeOut(duration: 0.12), value: pressed)
     }
 }
@@ -464,7 +466,7 @@ private struct ChannelRow: View {
                             Text(next.title)
                         }
                         .font(.system(size: 11))
-                        .foregroundStyle(Theme.muted)
+                        .rowMutedText()
                     }
                 }
                 .lineLimit(1)
@@ -773,7 +775,7 @@ private struct ScheduleRow: View {
             Text(Self.time(show))
                 .font(.system(size: 11))
                 .monospacedDigit()
-                .foregroundStyle(Theme.muted)
+                .rowMutedText()
                 .frame(width: timeWidth, alignment: .leading)
             Text(show.title)
                 .font(.system(size: 13))
