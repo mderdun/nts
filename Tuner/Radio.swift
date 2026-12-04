@@ -359,6 +359,12 @@ final class Radio {
     /// Every minute, or just after the next show change if that comes
     /// sooner. Timed from the schedule as it stands, so a late nts.live
     /// doesn't turn this into polling every few seconds.
+    /// Seconds until the next poll, given how long until the next show
+    /// change: a minute at most, just after a change, never under 5 seconds.
+    nonisolated static func refreshDelay(secondsToNextChange: Double?) -> Double {
+        60
+    }
+
     private func secondsUntilNextRefresh() -> Double {
         guard let nextChange = nextShowChange() else { return 60 }
         return min(60, max(5, nextChange.timeIntervalSinceNow + 4))

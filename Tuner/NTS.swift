@@ -72,6 +72,19 @@ enum NTS {
         return try decode(data)
     }
 
+    /// What came back from asking for an episode record.
+    enum Lookup: Equatable {
+        case found(Episode)
+        /// The record is gone or has nothing usable: don't ask again.
+        case nothing
+        /// The network or the server failed: worth another try later.
+        case failed
+    }
+
+    static func lookup(data: Data?, status: Int?) -> Lookup {
+        .failed
+    }
+
     /// What an episode's API record adds to a broadcast.
     struct Episode: Equatable, Sendable {
         let name: String?
