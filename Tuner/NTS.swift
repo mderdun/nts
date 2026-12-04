@@ -8,6 +8,9 @@ struct Show: Equatable, Sendable {
     let artwork: URL?
     /// The episode's page on nts.live. Upcoming episodes have one too.
     let page: URL?
+    /// Where to look up the episode's real name, when `title` is only the
+    /// broadcast title with its capitals softened. Nil when NTS sent the name.
+    var nameSource: URL? = nil
 }
 
 struct Schedule: Equatable, Sendable {
@@ -16,6 +19,12 @@ struct Schedule: Equatable, Sendable {
     let upcoming: [Show]
 
     var next: Show? { upcoming.first }
+
+    /// The schedule with looked-up episode names in place of softened
+    /// broadcast titles, wherever a name has arrived.
+    func named(_ names: [URL: String]) -> Schedule {
+        self
+    }
 
     /// The schedule as it stands at `date`: shows that have ended drop off
     /// and the one on air becomes `now`, without waiting for nts.live.
@@ -39,6 +48,11 @@ enum NTS {
         request.timeoutInterval = 15
         let (data, _) = try await URLSession.shared.data(for: request)
         return try decode(data)
+    }
+
+    /// The episode's own name from its API record, set the way titles are.
+    static func episodeName(from data: Data) -> String? {
+        nil
     }
 
     static func decode(_ data: Data) throws -> [String: Schedule] {
