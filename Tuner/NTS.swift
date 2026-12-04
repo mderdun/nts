@@ -203,7 +203,18 @@ extension String {
     /// side has three letters or fewer: "lo-fi", "hip-hop", "sophisti-pop".
     /// Longer ones, like "post-punk", can still break.
     var keepingShortCompoundsTogether: String {
-        self
+        let characters = Array(self)
+        var result = ""
+        for (i, character) in characters.enumerated() {
+            result.append(character)
+            guard character == "-" else { continue }
+            let left = characters[..<i].reversed().prefix { $0.isLetter }.count
+            let right = characters[(i + 1)...].prefix { $0.isLetter }.count
+            if left > 0, right > 0, min(left, right) <= 3 {
+                result.append("\u{2060}")
+            }
+        }
+        return result
     }
 
     /// Joins short connecting words to the words they connect, so a line

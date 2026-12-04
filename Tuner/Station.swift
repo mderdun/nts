@@ -56,6 +56,6 @@ extension Station {
     }
 
     private static func mixtape(_ id: String, _ name: String, _ path: String, _ blurb: String) -> Station {
-        Station(id: id, name: name, kind: .mixtape, stream: URL(string: "https://stream-mixtape-geo.ntslive.net/\(path)")!, blurb: blurb)
+        Station(id: id, name: name, kind: .mixtape, stream: URL(string: "https://stream-mixtape-geo.ntslive.net/\(path)")!, blurb: blurb.keepingShortCompoundsTogether)
     }
 }

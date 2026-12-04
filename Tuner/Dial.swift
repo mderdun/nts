@@ -67,7 +67,7 @@ struct Dial: View {
 
             bead
 
-            Readout(radio: radio, previewing: highlighted.map { radio.stations[$0] })
+            Readout(radio: radio, previewing: highlighted.map { radio.stations[$0] }, dialSize: size)
                 .frame(width: centerRadius * 2 - 20)
         }
         .frame(width: size, height: size)
@@ -272,6 +272,7 @@ struct StationIcon: View {
 private struct Readout: View {
     let radio: Radio
     let previewing: Station?
+    let dialSize: CGFloat
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -283,6 +284,13 @@ private struct Readout: View {
         previewing == nil && !radio.lastTuneWasStep ? Theme.settle : nil
     }
 
+    /// How far above the middle of the dial the label's top sits. The label
+    /// and the title's first line stay put from station to station, and
+    /// anything longer flows down, so the eye lands in the same place as
+    /// the dial turns. Set so a typical readout sits about centred and a
+    /// three-line title with a place still clears the ring.
+    private static let pinAbove: CGFloat = 44
+
     var body: some View {
         let schedule = radio.schedule(for: station)
         VStack(spacing: 4) {
@@ -293,7 +301,9 @@ private struct Readout: View {
                 }
                 Text(station.channel == nil ? "Mixtape" : station.name)
             }
-            .font(.system(size: 11))
+            // A step further below the detail than the detail is below the
+            // title, so the label reads as a tag rather than a third size.
+            .font(.system(size: 10))
             .foregroundStyle(Theme.muted)
 
             Text(schedule?.now.title ?? station.name)
@@ -308,6 +318,8 @@ private struct Readout: View {
                 .monospacedDigit()
         }
         .multilineTextAlignment(.center)
+        .padding(.top, dialSize / 2 - Self.pinAbove)
+        .frame(height: dialSize, alignment: .top)
         .id(station.id)
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 3)))
         .animation(swap, value: station.id)

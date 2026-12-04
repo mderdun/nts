@@ -34,6 +34,8 @@ enum Snapshot {
             }
         }
 
+        renderReadoutSheet(to: directory, schedules: schedules, names: names)
+
         // What the schedule shows when nts.live can't be reached.
         let offline = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
         offline.seedForSnapshot(tuned: 0, playing: false, schedules: [:])
@@ -62,6 +64,37 @@ enum Snapshot {
             if let png = bitmap.representation(using: .png, properties: [:]) {
                 try? png.write(to: directory.appendingPathComponent("\(name).png"))
             }
+        }
+    }
+
+    /// Every station on its own dial, with a hairline through the middle,
+    /// so the readout can be checked for movement from station to station.
+    /// The last dial is a worst case: a three-line live title and a place.
+    private static func renderReadoutSheet(to directory: URL, schedules: [String: Schedule], names: [URL: String]) {
+        var worst = schedules
+        if let real = schedules["1"] {
+            let long = Show(
+                title: "Platos Combinados w/\u{00A0}Joe Cotch &\u{00A0}Friends Live From the Lisbon Archive",
+                location: "Lisbon", start: real.now.start, end: real.now.end, artwork: nil, page: nil
+            )
+            worst["1"] = Schedule(now: long, upcoming: real.upcoming)
+        }
+        let live = Station.all.indices.filter { Station.all[$0].channel != nil }
+        let mixtapes = Station.all.indices.filter { Station.all[$0].channel == nil }
+        let cells = (live + mixtapes).map { ($0, schedules) } + [(0, worst)]
+        let sheet = LazyVGrid(columns: Array(repeating: GridItem(.fixed(256), spacing: 12), count: 5), spacing: 12) {
+            ForEach(cells.indices, id: \.self) { i in
+                let radio = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
+                let _ = radio.seedForSnapshot(tuned: cells[i].0, playing: true, schedules: cells[i].1, names: names)
+                Dial(radio: radio)
+                    .overlay { Rectangle().fill(Theme.red.opacity(0.35)).frame(height: 0.5) }
+            }
+        }
+        .padding(16)
+        .background(Theme.ground)
+        .fixedSize()
+        if let png = png(of: sheet) {
+            try? png.write(to: directory.appendingPathComponent("readout-sheet.png"))
         }
     }
 
