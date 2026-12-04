@@ -11,6 +11,7 @@ struct Panel: View {
     var playsIntro: Bool
     @FocusState private var focused: Bool
     @State private var scroll = ScrollTuner()
+    @State private var swipe = ScheduleSwipe()
     /// A live channel row under the pointer, previewed in the middle of the dial.
     @State private var previewing: Int?
     /// The dial's place shows the schedule instead.
@@ -19,8 +20,12 @@ struct Panel: View {
     @State private var scheduleChannel = "1"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(radio: Radio, showsIcons: Bool = false, playsIntro: Bool = true, showsSchedule: Bool = false) {
+    /// Snapshots only: opens this show in the schedule, counted from now.
+    var expandsShow: Int?
+
+    init(radio: Radio, showsIcons: Bool = false, playsIntro: Bool = true, showsSchedule: Bool = false, expandsShow: Int? = nil) {
         self.radio = radio
+        self.expandsShow = expandsShow
         self.showsIcons = showsIcons
         self.playsIntro = playsIntro
         _showsSchedule = State(initialValue: showsSchedule)
@@ -54,7 +59,7 @@ struct Panel: View {
             // fading out over it reads as the disc squaring off into a card.
             ZStack(alignment: .topTrailing) {
                 if showsSchedule {
-                    ScheduleCard(radio: radio, channel: $scheduleChannel)
+                    ScheduleCard(radio: radio, channel: $scheduleChannel, expandsShow: expandsShow)
                         .transition(.modifier(
                             active: Squaring(radius: faceSize / 2, reveal: 0, top: 0),
                             identity: Squaring(radius: Theme.cardRadius, reveal: 1, top: Self.cardTop)
@@ -124,14 +129,29 @@ struct Panel: View {
             focused = true
             scroll.install(radio)
             scroll.paused = showsSchedule
+            swipe.active = showsSchedule
+            swipe.install { direction in
+                // Fingers left turns to the next channel, right to the first.
+                let target = direction == .left ? "2" : "1"
+                guard target != scheduleChannel else { return }
+                scheduleChannel = target
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
             // A napping app's timers can run late, so catch up before the
             // panel draws rather than after the network answers.
             radio.catchUpClock()
             Task { await radio.refresh() }
         }
-        .onDisappear { scroll.remove() }
-        // Scrolling the schedule mustn't turn the dial behind it.
-        .onChange(of: showsSchedule) { _, open in scroll.paused = open }
+        .onDisappear {
+            scroll.remove()
+            swipe.remove()
+        }
+        // Scrolling the schedule mustn't turn the dial behind it, and a
+        // sideways swipe only flips channels while the schedule is up.
+        .onChange(of: showsSchedule) { _, open in
+            scroll.paused = open
+            swipe.active = open
+        }
     }
 
     /// A click gets the morph. Escape and Reduce Motion swap at once, since
@@ -188,6 +208,48 @@ private final class ScrollTuner {
             radio.step(direction > 0 ? -1 : 1)
             travel -= direction * detent
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
+    }
+}
+
+/// A sideways two-finger swipe over the panel flips the schedule between
+/// NTS 1 and NTS 2. Vertical scrolling still scrolls the list.
+@MainActor
+private final class ScheduleSwipe {
+    private var monitor: Any?
+    private var tracker = SwipeTracker()
+    var active = false
+
+    func install(_ onSwipe: @escaping (SwipeTracker.Direction) -> Void) {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event, onSwipe) }
+            return event
+        }
+    }
+
+    func remove() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    private func handle(_ event: NSEvent, _ onSwipe: (SwipeTracker.Direction) -> Void) {
+        // Trackpad gestures only, and never the coast after the fingers lift.
+        guard active, event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        let phase: SwipeTracker.Phase
+        if event.phase.contains(.began) {
+            phase = .began
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            phase = .ended
+        } else if event.phase.contains(.changed) {
+            phase = .changed
+        } else {
+            return
+        }
+        // With natural scrolling the deltas already follow the fingers.
+        let toFingers: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        if let direction = tracker.track(phase, dx: event.scrollingDeltaX * toFingers, dy: event.scrollingDeltaY * toFingers) {
+            onSwipe(direction)
         }
     }
 }
@@ -691,6 +753,10 @@ private struct ChannelSwitch: View {
 private struct ScheduleCard: View {
     let radio: Radio
     @Binding var channel: String
+    var expandsShow: Int?
+    /// The one show opened in place, by start time.
+    @State private var expanded: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let schedule = radio.stations.first { $0.channel == channel }.flatMap { radio.schedule(for: $0) }
@@ -727,7 +793,11 @@ private struct ScheduleCard: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 5)
                         }
-                        ScheduleRow(show: show, timeWidth: timeWidth)
+                        ScheduleRow(show: show, timeWidth: timeWidth, expanded: expanded == show.start) {
+                            withAnimation(reduceMotion ? nil : Theme.settle) {
+                                expanded = expanded == show.start ? nil : show.start
+                            }
+                        }
                     }
                 }
                 .padding(.top, 7)
@@ -748,16 +818,28 @@ private struct ScheduleCard: View {
             }
         }
         .animation(.easeOut(duration: 0.12), value: channel)
+        // A different day's list: nothing in it is open.
+        .onChange(of: channel) { expanded = nil }
+        .onAppear {
+            if let expandsShow, let schedule = radio.stations.first(where: { $0.channel == channel }).flatMap({ radio.schedule(for: $0) }) {
+                let shows = [schedule.now] + schedule.upcoming
+                if shows.indices.contains(expandsShow) { expanded = shows[expandsShow].start }
+            }
+        }
     }
 }
 
-/// One show in the schedule. Clicking it opens the episode's page, which
-/// NTS has even for shows that haven't aired yet. The full title shows on
-/// hover, since long ones are cut off.
+/// One show in the schedule, on one line. A title too long for the line
+/// scrolls to its end while the pointer rests on it. Clicking opens the row
+/// in place: the whole title, where it's from, its hours and a link to the
+/// episode's page, which NTS has even for shows that haven't aired yet.
 private struct ScheduleRow: View {
     let show: Show
     let timeWidth: CGFloat
+    let expanded: Bool
+    let toggle: () -> Void
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
 
@@ -773,35 +855,131 @@ private struct ScheduleRow: View {
         show.start.formatted(date: .omitted, time: .shortened)
     }
 
-    var body: some View {
-        let row = HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(Self.time(show))
-                .font(.system(size: 11))
-                .monospacedDigit()
-                .rowMutedText()
-                .frame(width: timeWidth, alignment: .leading)
-            Text(show.title)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .contentShape(Rectangle())
+    /// "London · 14:00–15:00", or just the hours when NTS doesn't say where.
+    private var whereAndWhen: String {
+        let hours = "\(Self.time(show))–\(show.end.formatted(date: .omitted, time: .shortened))"
+        return [show.location, hours].compactMap { $0 }.joined(separator: " · ")
+    }
 
-        if let page = show.page {
-            Button { NSWorkspace.shared.open(page) } label: { row }
-                .buttonStyle(RowKey(hovering: hovering))
-                .onHover { hovering = $0 }
-                .animation(.easeOut(duration: 0.12), value: hovering)
-                .help(show.title)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(Self.time(show)), \(show.title)")
-                .accessibilityAddTraits(.isLink)
-        } else {
-            row
-                .accessibilityElement(children: .combine)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: toggle) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(Self.time(show))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .rowMutedText()
+                        .frame(width: timeWidth, alignment: .leading)
+                    if expanded {
+                        // Capped, so a run-on title can't push the list away.
+                        Text(show.title)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        MarqueeText(text: show.title, scrolling: hovering && !reduceMotion)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 5)
+                .padding(.bottom, expanded ? 2 : 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(Self.time(show)), \(show.title)")
+            .accessibilityValue(expanded ? "Open" : "")
+            .accessibilityHint(expanded ? "Closes the details" : "Shows where it’s from and a link to the episode")
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(whereAndWhen)
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .rowMutedText()
+                    if let page = show.page {
+                        FooterLink(url: page) { linkHovering in
+                            HStack(spacing: 3) {
+                                Text("Episode page")
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 8, weight: .semibold))
+                            }
+                            .font(.system(size: 11))
+                            .foregroundStyle(linkHovering ? Theme.ink : Theme.rowMuted(.hovered))
+                        }
+                        .accessibilityLabel("Open the episode page")
+                    }
+                }
+                .padding(.leading, 12 + timeWidth + 10)
+                .padding(.trailing, 12)
+                .padding(.bottom, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.opacity)
+            }
+        }
+        // Open, the row keeps the hover ground so it reads as one piece.
+        .environment(\.rowState, expanded || hovering ? .hovered : .resting)
+        .background(expanded || hovering ? Theme.hover : .clear)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// A one-line title. While `scrolling`, a title that doesn't fit slides
+/// left to show its end, waits, comes back and goes again; otherwise it's
+/// cut off with an ellipsis as usual.
+private struct MarqueeText: View {
+    let text: String
+    let scrolling: Bool
+    @State private var available: CGFloat = 0
+    @State private var offset: CGFloat = 0
+
+    private static let font = NSFont.systemFont(ofSize: 13)
+
+    private var plan: Marquee.Plan? {
+        let width = ceil((text as NSString).size(withAttributes: [.font: Self.font]).width)
+        return Marquee.plan(textWidth: width, available: available)
+    }
+
+    var body: some View {
+        let moving = scrolling && plan != nil
+        ZStack(alignment: .leading) {
+            if moving {
+                Text(text).fixedSize().offset(x: offset)
+            } else {
+                Text(text).lineLimit(1)
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(Theme.ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .mask {
+            // Soft edges while it moves, so letters don't stop at a hard cut.
+            HStack(spacing: 0) {
+                LinearGradient(colors: [moving && offset < 0 ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing).frame(width: 8)
+                Rectangle()
+                LinearGradient(colors: [.black, moving ? .clear : .black], startPoint: .leading, endPoint: .trailing).frame(width: 8)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
+        .task(id: moving) { await run(moving ? plan : nil) }
+    }
+
+    private func run(_ plan: Marquee.Plan?) async {
+        guard let plan else {
+            withAnimation(.easeOut(duration: 0.15)) { offset = 0 }
+            return
+        }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            withAnimation(.linear(duration: plan.duration)) { offset = -plan.distance }
+            try? await Task.sleep(for: .seconds(plan.duration + 1.2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.35)) { offset = 0 }
+            try? await Task.sleep(for: .milliseconds(350))
         }
     }
 }

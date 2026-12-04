@@ -14,7 +14,9 @@ enum Marquee {
 
     /// Nil when the text fits, or near enough that scrolling would only jiggle.
     static func plan(textWidth: CGFloat, available: CGFloat) -> Plan? {
-        nil
+        let distance = textWidth - available
+        guard available > 0, distance >= 1 else { return nil }
+        return Plan(distance: distance, duration: Double(distance / speed))
     }
 }
 
@@ -26,7 +28,34 @@ struct SwipeTracker {
     enum Direction: Equatable { case left, right }
     enum Phase { case began, changed, ended }
 
+    /// How far the fingers have to travel sideways.
+    static let threshold: CGFloat = 40
+    /// Vertical travel that marks the gesture as a scroll, if it comes first.
+    static let verticalLock: CGFloat = 10
+
+    private var x: CGFloat = 0
+    private var y: CGFloat = 0
+    /// Fired already, or locked to vertical: ignore the rest of the gesture.
+    private var done = false
+
     mutating func track(_ phase: Phase, dx: CGFloat, dy: CGFloat) -> Direction? {
-        nil
+        switch phase {
+        case .began:
+            x = 0; y = 0; done = false
+            return nil
+        case .ended:
+            done = true
+            return nil
+        case .changed:
+            guard !done else { return nil }
+            x += dx; y += dy
+            if abs(y) >= Self.verticalLock, abs(y) > abs(x) {
+                done = true
+                return nil
+            }
+            guard abs(x) >= Self.threshold, abs(x) >= 2 * abs(y) else { return nil }
+            done = true
+            return x < 0 ? .left : .right
+        }
     }
 }

@@ -9,9 +9,9 @@ enum Snapshot {
     static func render(to directory: URL) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let schedules = (try? Data(contentsOf: NTS.liveURL)).flatMap { try? NTS.decode($0) } ?? [:]
-        // The real episode names, fetched the slow simple way.
-        let names = Dictionary(uniqueKeysWithValues: schedules.values.flatMap(\.nameSources).compactMap { url in
-            (try? Data(contentsOf: url)).flatMap(NTS.episodeName(from:)).map { (url, $0) }
+        // The real episode records, fetched the slow simple way.
+        let episodes = Dictionary(uniqueKeysWithValues: schedules.values.flatMap(\.nameSources).compactMap { url in
+            (try? Data(contentsOf: url)).flatMap(NTS.episode(from:)).map { (url, $0) }
         })
         let poolside = Station.all.firstIndex { $0.id == "poolside" } ?? 2
 
@@ -27,14 +27,24 @@ enum Snapshot {
         for state in states {
             for dark in [false, true] {
                 let radio = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
-                radio.seedForSnapshot(tuned: state.tuned, playing: state.playing, schedules: schedules, names: names)
+                radio.seedForSnapshot(tuned: state.tuned, playing: state.playing, schedules: schedules, episodes: episodes)
                 let panel = Panel(radio: radio, showsIcons: state.icons, playsIntro: false, showsSchedule: state.schedule).fixedSize()
                 guard let png = png(of: panel, dark: dark) else { continue }
                 try? png.write(to: directory.appendingPathComponent("\(state.name)\(dark ? "-dark" : "").png"))
             }
         }
 
-        renderReadoutSheet(to: directory, schedules: schedules, names: names)
+        // A show opened in place in the schedule, a few down the list.
+        for dark in [false, true] {
+            let radio = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
+            radio.seedForSnapshot(tuned: 0, playing: true, schedules: schedules, episodes: episodes)
+            let panel = Panel(radio: radio, playsIntro: false, showsSchedule: true, expandsShow: 4).fixedSize()
+            if let png = png(of: panel, dark: dark) {
+                try? png.write(to: directory.appendingPathComponent("nts1-schedule-open\(dark ? "-dark" : "").png"))
+            }
+        }
+
+        renderReadoutSheet(to: directory, schedules: schedules, episodes: episodes)
 
         // What the schedule shows when nts.live can't be reached.
         let offline = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
@@ -70,7 +80,7 @@ enum Snapshot {
     /// Every station on its own dial, with a hairline through the middle,
     /// so the readout can be checked for movement from station to station.
     /// The last dial is a worst case: a three-line live title and a place.
-    private static func renderReadoutSheet(to directory: URL, schedules: [String: Schedule], names: [URL: String]) {
+    private static func renderReadoutSheet(to directory: URL, schedules: [String: Schedule], episodes: [URL: NTS.Episode]) {
         var worst = schedules
         if let real = schedules["1"] {
             let long = Show(
@@ -85,7 +95,7 @@ enum Snapshot {
         let sheet = LazyVGrid(columns: Array(repeating: GridItem(.fixed(256), spacing: 12), count: 5), spacing: 12) {
             ForEach(cells.indices, id: \.self) { i in
                 let radio = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
-                let _ = radio.seedForSnapshot(tuned: cells[i].0, playing: true, schedules: cells[i].1, names: names)
+                let _ = radio.seedForSnapshot(tuned: cells[i].0, playing: true, schedules: cells[i].1, episodes: episodes)
                 Dial(radio: radio)
                     .overlay { Rectangle().fill(Theme.red.opacity(0.35)).frame(height: 0.5) }
             }

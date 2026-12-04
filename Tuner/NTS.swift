@@ -25,7 +25,14 @@ struct Schedule: Equatable, Sendable {
     /// Episode records in place of what the live endpoint left out: the
     /// show's own name for a softened title, and the place it's from.
     func named(_ episodes: [URL: NTS.Episode]) -> Schedule {
-        named(episodes.compactMapValues { $0.name })
+        func fill(_ show: Show) -> Show {
+            guard let source = show.nameSource, let episode = episodes[source] else { return show }
+            return Show(
+                title: episode.name ?? show.title, location: show.location ?? episode.location,
+                start: show.start, end: show.end, artwork: show.artwork, page: show.page
+            )
+        }
+        return Schedule(now: fill(now), upcoming: upcoming.map(fill))
     }
 
     func named(_ names: [URL: String]) -> Schedule {
@@ -74,7 +81,20 @@ enum NTS {
     /// The episode's name and place from its API record. Nil if it has
     /// neither.
     static func episode(from data: Data) -> Episode? {
-        episodeName(from: data).map { Episode(name: $0, location: nil) }
+        struct Record: Decodable { let locationLong: String? }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let location = (try? decoder.decode(Record.self, from: data))?.locationLong?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let episode = Episode(name: episodeName(from: data), location: location?.isEmpty == false ? location : nil)
+        return episode.name == nil && episode.location == nil ? nil : episode
+    }
+
+    static func episode(at url: URL) async -> Episode? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        return episode(from: data)
     }
 
     /// The episode's own name from its API record, set the way titles are.

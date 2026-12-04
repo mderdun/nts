@@ -39,12 +39,12 @@ final class Radio {
     /// The schedule as it stands now. It moves on at each show's scheduled
     /// end, so the panel changes on the hour even when nts.live is late.
     func schedule(for station: Station) -> Schedule? {
-        station.channel.flatMap { schedules[$0]?.current(at: clock).named(episodeNames) }
+        station.channel.flatMap { schedules[$0]?.current(at: clock).named(episodes) }
     }
 
-    /// Episode names looked up for shows that only came with a broadcast
-    /// title, by episode record. Each is fetched once.
-    private(set) var episodeNames: [URL: String] = [:]
+    /// Episode records looked up for shows that only came with a broadcast
+    /// title: their own name and where they're from. Each is fetched once.
+    private(set) var episodes: [URL: NTS.Episode] = [:]
     @ObservationIgnored private var namesAsked: Set<URL> = []
 
     /// Moved on at each show change, so everything showing the schedule
@@ -331,28 +331,28 @@ final class Radio {
     /// names for shows that have left the schedule.
     private func lookUpEpisodeNames() async {
         let listed = Set(schedules.values.flatMap(\.nameSources))
-        episodeNames = episodeNames.filter { listed.contains($0.key) }
+        episodes = episodes.filter { listed.contains($0.key) }
         namesAsked.formIntersection(listed)
         let wanted = listed.subtracting(namesAsked)
         guard !wanted.isEmpty else { return }
         namesAsked.formUnion(wanted)
 
-        var found: [URL: String] = [:]
-        await withTaskGroup(of: (URL, String?).self) { group in
+        var found: [URL: NTS.Episode] = [:]
+        await withTaskGroup(of: (URL, NTS.Episode?).self) { group in
             var pending = wanted.makeIterator()
             for _ in 0..<4 {
                 guard let url = pending.next() else { break }
-                group.addTask { (url, await NTS.episodeName(at: url)) }
+                group.addTask { (url, await NTS.episode(at: url)) }
             }
-            for await (url, name) in group {
-                if let name { found[url] = name } else { namesAsked.remove(url) }
+            for await (url, episode) in group {
+                if let episode { found[url] = episode } else { namesAsked.remove(url) }
                 if let next = pending.next() {
-                    group.addTask { (next, await NTS.episodeName(at: next)) }
+                    group.addTask { (next, await NTS.episode(at: next)) }
                 }
             }
         }
         guard !found.isEmpty else { return }
-        episodeNames.merge(found) { $1 }
+        episodes.merge(found) { $1 }
         publishNowPlaying()
     }
 
@@ -456,8 +456,8 @@ final class Radio {
 #if DEBUG
 extension Radio {
     /// Seeds a believable state for headless snapshots.
-    func seedForSnapshot(tuned index: Int, playing: Bool, schedules: [String: Schedule], names: [URL: String] = [:]) {
-        episodeNames = names
+    func seedForSnapshot(tuned index: Int, playing: Bool, schedules: [String: Schedule], episodes: [URL: NTS.Episode] = [:]) {
+        self.episodes = episodes
         tuned = index
         if stations[index].channel == nil { dialed = index }
         self.schedules = schedules
