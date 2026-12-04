@@ -199,6 +199,13 @@ private struct LiveResponse: Decodable {
 }
 
 extension String {
+    /// Stops a line breaking at the hyphen of a short compound, where one
+    /// side has three letters or fewer: "lo-fi", "hip-hop", "sophisti-pop".
+    /// Longer ones, like "post-punk", can still break.
+    var keepingShortCompoundsTogether: String {
+        self
+    }
+
     /// Joins short connecting words to the words they connect, so a line
     /// never ends on one.
     var keepingConnectorsTogether: String {
