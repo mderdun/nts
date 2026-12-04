@@ -35,13 +35,6 @@ struct Schedule: Equatable, Sendable {
         return Schedule(now: fill(now), upcoming: upcoming.map(fill))
     }
 
-    func named(_ names: [URL: String]) -> Schedule {
-        func name(_ show: Show) -> Show {
-            guard let source = show.nameSource, let name = names[source] else { return show }
-            return Show(title: name, location: show.location, start: show.start, end: show.end, artwork: show.artwork, page: show.page)
-        }
-        return Schedule(now: name(now), upcoming: upcoming.map(name))
-    }
 
     /// Every episode record a name could come from.
     var nameSources: [URL] {
@@ -82,7 +75,19 @@ enum NTS {
     }
 
     static func lookup(data: Data?, status: Int?) -> Lookup {
-        .failed
+        guard let data, let status else { return .failed }
+        switch status {
+        case 200..<300: return episode(from: data).map(Lookup.found) ?? .nothing
+        case 429, 500...: return .failed
+        default: return .nothing
+        }
+    }
+
+    static func lookup(at url: URL) async -> Lookup {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        let response = try? await URLSession.shared.data(for: request)
+        return lookup(data: response?.0, status: (response?.1 as? HTTPURLResponse)?.statusCode)
     }
 
     /// What an episode's API record adds to a broadcast.
@@ -103,12 +108,6 @@ enum NTS {
         return episode.name == nil && episode.location == nil ? nil : episode
     }
 
-    static func episode(at url: URL) async -> Episode? {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
-        return episode(from: data)
-    }
 
     /// The episode's own name from its API record, set the way titles are.
     static func episodeName(from data: Data) -> String? {
@@ -117,15 +116,9 @@ enum NTS {
             .decodingHTMLEntities
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let name, !name.isEmpty else { return nil }
-        return name.keepingConnectorsTogether
+        return name.keepingConnectorsTogether.keepingShortCompoundsTogether
     }
 
-    static func episodeName(at url: URL) async -> String? {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
-        return episodeName(from: data)
-    }
 
     static func decode(_ data: Data) throws -> [String: Schedule] {
         let decoder = JSONDecoder()
@@ -193,7 +186,7 @@ private struct LiveResponse: Decodable {
             let details = embeds.details
             let title = details?.name ?? broadcastTitle.decodingHTMLEntities.softeningCapitals
             return Show(
-                title: title.trimmingCharacters(in: .whitespaces).keepingConnectorsTogether,
+                title: title.trimmingCharacters(in: .whitespaces).keepingConnectorsTogether.keepingShortCompoundsTogether,
                 location: details?.locationLong,
                 start: startTimestamp,
                 end: endTimestamp,
@@ -271,8 +264,9 @@ extension String {
     /// Joins short connecting words to the words they connect, so a line
     /// never ends on one.
     var keepingConnectorsTogether: String {
-        let words = split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        guard words.count > 1 else { return self }
+        // Runs of spaces collapse to one, so "w/  Name" joins like "w/ Name".
+        let words = split(separator: " ").map(String.init)
+        guard words.count > 1 else { return words.first ?? self }
         var result = words[0]
         for i in 1..<words.count {
             let before = words[i - 1].lowercased()

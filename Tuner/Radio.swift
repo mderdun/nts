@@ -323,8 +323,9 @@ final class Radio {
             self.schedules = schedules
             publishNowPlaying()
         }
-        // Every time, so a name that failed to load gets another go.
-        await lookUpEpisodeNames()
+        // Every time, so a lookup that failed gets another go. Off on its
+        // own, so slow lookups never hold up the next poll.
+        Task { await lookUpEpisodeNames() }
     }
 
     /// Fetches the names not asked for yet, four at a time, and forgets
@@ -338,16 +339,20 @@ final class Radio {
         namesAsked.formUnion(wanted)
 
         var found: [URL: NTS.Episode] = [:]
-        await withTaskGroup(of: (URL, NTS.Episode?).self) { group in
+        await withTaskGroup(of: (URL, NTS.Lookup).self) { group in
             var pending = wanted.makeIterator()
             for _ in 0..<4 {
                 guard let url = pending.next() else { break }
-                group.addTask { (url, await NTS.episode(at: url)) }
+                group.addTask { (url, await NTS.lookup(at: url)) }
             }
-            for await (url, episode) in group {
-                if let episode { found[url] = episode } else { namesAsked.remove(url) }
+            for await (url, result) in group {
+                switch result {
+                case .found(let episode): found[url] = episode
+                case .nothing: break // Asked once; nothing to come back for.
+                case .failed: namesAsked.remove(url)
+                }
                 if let next = pending.next() {
-                    group.addTask { (next, await NTS.episode(at: next)) }
+                    group.addTask { (next, await NTS.lookup(at: next)) }
                 }
             }
         }
@@ -362,12 +367,12 @@ final class Radio {
     /// Seconds until the next poll, given how long until the next show
     /// change: a minute at most, just after a change, never under 5 seconds.
     nonisolated static func refreshDelay(secondsToNextChange: Double?) -> Double {
-        60
+        guard let seconds = secondsToNextChange else { return 60 }
+        return min(60, max(5, seconds + 4))
     }
 
     private func secondsUntilNextRefresh() -> Double {
-        guard let nextChange = nextShowChange() else { return 60 }
-        return min(60, max(5, nextChange.timeIntervalSinceNow + 4))
+        Self.refreshDelay(secondsToNextChange: nextShowChange()?.timeIntervalSinceNow)
     }
 
     // MARK: Now Playing

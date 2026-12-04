@@ -944,27 +944,31 @@ private struct MarqueeText: View {
 
     var body: some View {
         let moving = scrolling && plan != nil
-        ZStack(alignment: .leading) {
-            if moving {
-                Text(text).fixedSize().offset(x: offset)
-            } else {
-                Text(text).lineLimit(1)
+        // The one-line copy sets the size and is what's measured, so the
+        // moving copy drawn over it can never widen the row.
+        Text(text)
+            .lineLimit(1)
+            .opacity(moving ? 0 : 1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
+            .overlay(alignment: .leading) {
+                if moving {
+                    Text(text).fixedSize().offset(x: offset)
+                }
             }
-        }
-        .font(.system(size: 13))
-        .foregroundStyle(Theme.ink)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
-        .mask {
-            // Soft edges while it moves, so letters don't stop at a hard cut.
-            HStack(spacing: 0) {
-                LinearGradient(colors: [moving && offset < 0 ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing).frame(width: 8)
-                Rectangle()
-                LinearGradient(colors: [.black, moving ? .clear : .black], startPoint: .leading, endPoint: .trailing).frame(width: 8)
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.ink)
+            .clipped()
+            .mask {
+                // Soft edges while it moves, so letters don't stop at a hard cut.
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [moving && offset < 0 ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing).frame(width: 8)
+                    Rectangle()
+                    LinearGradient(colors: [.black, moving ? .clear : .black], startPoint: .leading, endPoint: .trailing).frame(width: 8)
+                }
             }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
-        .task(id: moving) { await run(moving ? plan : nil) }
+            // A new title mid-hover (a name arriving) starts over with its own distance.
+            .task(id: "\(moving)|\(text)") { await run(moving ? plan : nil) }
     }
 
     private func run(_ plan: Marquee.Plan?) async {

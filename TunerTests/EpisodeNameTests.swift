@@ -61,7 +61,7 @@ struct EpisodeNameTests {
             now: show("Shannen Sp", Self.shannen),
             upcoming: [show("Freewater w/\u{00A0}Olums", Self.olums), show("Soup To Nuts", nil)]
         )
-        let named = schedule.named([Self.shannen: "Shannen SP"])
+        let named = schedule.named([Self.shannen: NTS.Episode(name: "Shannen SP", location: nil)])
         #expect(named.now.title == "Shannen SP")
         // No name yet: the softened title stays.
         #expect(named.upcoming.map(\.title) == ["Freewater w/\u{00A0}Olums", "Soup To Nuts"])
