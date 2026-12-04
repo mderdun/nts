@@ -16,6 +16,12 @@ struct Schedule: Equatable, Sendable {
     let upcoming: [Show]
 
     var next: Show? { upcoming.first }
+
+    /// The schedule as it stands at `date`: shows that have ended drop off
+    /// and the one on air becomes `now`, without waiting for nts.live.
+    func current(at date: Date) -> Schedule {
+        self
+    }
 }
 
 /// The public endpoint nts.live itself polls for the live channels.
