@@ -9,6 +9,10 @@ enum Snapshot {
     static func render(to directory: URL) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let schedules = (try? Data(contentsOf: NTS.liveURL)).flatMap { try? NTS.decode($0) } ?? [:]
+        // The real episode names, fetched the slow simple way.
+        let names = Dictionary(uniqueKeysWithValues: schedules.values.flatMap(\.nameSources).compactMap { url in
+            (try? Data(contentsOf: url)).flatMap(NTS.episodeName(from:)).map { (url, $0) }
+        })
         let poolside = Station.all.firstIndex { $0.id == "poolside" } ?? 2
 
         let states: [(name: String, tuned: Int, playing: Bool, icons: Bool, schedule: Bool)] = [
@@ -23,7 +27,7 @@ enum Snapshot {
         for state in states {
             for dark in [false, true] {
                 let radio = Radio(defaults: UserDefaults(suiteName: "snapshot")!)
-                radio.seedForSnapshot(tuned: state.tuned, playing: state.playing, schedules: schedules)
+                radio.seedForSnapshot(tuned: state.tuned, playing: state.playing, schedules: schedules, names: names)
                 let panel = Panel(radio: radio, showsIcons: state.icons, playsIntro: false, showsSchedule: state.schedule).fixedSize()
                 guard let png = png(of: panel, dark: dark) else { continue }
                 try? png.write(to: directory.appendingPathComponent("\(state.name)\(dark ? "-dark" : "").png"))

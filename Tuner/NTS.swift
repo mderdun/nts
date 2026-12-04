@@ -23,7 +23,16 @@ struct Schedule: Equatable, Sendable {
     /// The schedule with looked-up episode names in place of softened
     /// broadcast titles, wherever a name has arrived.
     func named(_ names: [URL: String]) -> Schedule {
-        self
+        func name(_ show: Show) -> Show {
+            guard let source = show.nameSource, let name = names[source] else { return show }
+            return Show(title: name, location: show.location, start: show.start, end: show.end, artwork: show.artwork, page: show.page)
+        }
+        return Schedule(now: name(now), upcoming: upcoming.map(name))
+    }
+
+    /// Every episode record a name could come from.
+    var nameSources: [URL] {
+        ([now] + upcoming).compactMap(\.nameSource)
     }
 
     /// The schedule as it stands at `date`: shows that have ended drop off
@@ -52,7 +61,19 @@ enum NTS {
 
     /// The episode's own name from its API record, set the way titles are.
     static func episodeName(from data: Data) -> String? {
-        nil
+        struct Episode: Decodable { let name: String? }
+        let name = (try? JSONDecoder().decode(Episode.self, from: data))?.name?
+            .decodingHTMLEntities
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let name, !name.isEmpty else { return nil }
+        return name.keepingConnectorsTogether
+    }
+
+    static func episodeName(at url: URL) async -> String? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+        return episodeName(from: data)
     }
 
     static func decode(_ data: Data) throws -> [String: Schedule] {
@@ -129,8 +150,15 @@ private struct LiveResponse: Decodable {
                 page: details.flatMap { details in
                     guard let show = details.showAlias, let episode = details.episodeAlias else { return nil }
                     return URL(string: "https://www.nts.live/shows/\(show)/episodes/\(episode)")
-                } ?? linkedPage
+                } ?? linkedPage,
+                nameSource: details?.name == nil ? episodeRecord : nil
             )
+        }
+
+        /// The episode's record in the API.
+        private var episodeRecord: URL? {
+            links?.compactMap(\.href).first { $0.contains("/api/v2/shows/") && $0.contains("/episodes/") }
+                .flatMap(URL.init(string:))
         }
 
         /// `…/api/v2/shows/<show>/episodes/<episode>` is the API's copy of
